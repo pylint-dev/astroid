@@ -12,7 +12,7 @@ import os
 import shutil
 import sys
 import tempfile
-import unittest
+import unittest.mock
 import xml
 from collections.abc import Iterator
 from pathlib import Path
@@ -841,3 +841,22 @@ def test_find_spec_distutils_submodule_does_not_import_setuptools(
         found = spec.find_spec(["distutils", "util"], [str(tmp_path)])
         assert found.location == str(distutils_dir / "util.py")
         assert not marker.exists()
+
+
+def test_no_import_done_for_missing_submodule_of_std_lib_named_package() -> None:
+    """A package shadowing a stdlib name must not run when a submodule is missing."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        os.mkdir(os.path.join(tmpdir, "xmlrpc"))
+        with open(
+            os.path.join(tmpdir, "xmlrpc", "__init__.py"), "w", encoding="utf-8"
+        ) as f:
+            f.write("raise AssertionError('xmlrpc was imported')\n")
+        sys.path.insert(0, tmpdir)
+        try:
+            with unittest.mock.patch.dict(sys.modules):
+                sys.modules.pop("xmlrpc", None)
+                with pytest.raises(ImportError):
+                    spec.find_spec(["xmlrpc", "missing"])
+                assert "xmlrpc" not in sys.modules
+        finally:
+            sys.path.pop(0)
