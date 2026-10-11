@@ -12,6 +12,7 @@ import os
 import shutil
 import sys
 import tempfile
+import types
 import unittest.mock
 import xml
 from collections.abc import Iterator
@@ -23,6 +24,7 @@ from pytest import CaptureFixture, LogCaptureFixture
 
 import astroid
 from astroid import modutils
+from astroid.const import IS_PYPY
 from astroid.interpreter._import import spec, util
 
 from . import resources
@@ -841,6 +843,29 @@ def test_find_spec_distutils_submodule_does_not_import_setuptools(
         found = spec.find_spec(["distutils", "util"], [str(tmp_path)])
         assert found.location == str(distutils_dir / "util.py")
         assert not marker.exists()
+
+
+@pytest.mark.skipif(IS_PYPY, reason="PyPy has no frozen modules")
+def test_frozen_module_found_without_file() -> None:
+    found = spec.find_spec(["_frozen_importlib"])
+    assert found.type is spec.ModuleType.PY_FROZEN
+
+
+def test_frozen_module_alias_found_without_import() -> None:
+    """A frozen module aliased in sys.modules is found without importing anything,
+    like collections.abc which aliases _collections_abc on Python >= 3.13."""
+    frozen = types.ModuleType("xmlrpc.frozen_alias")
+    frozen.__spec__ = importlib.machinery.ModuleSpec(
+        "_frozen_alias", importlib.machinery.FrozenImporter, origin="frozen"
+    )
+    not_frozen = types.ModuleType("xmlrpc.not_frozen")
+    not_frozen.__spec__ = importlib.machinery.ModuleSpec("xmlrpc.not_frozen", None)
+    modules = {"xmlrpc.frozen_alias": frozen, "xmlrpc.not_frozen": not_frozen}
+    with unittest.mock.patch.dict(sys.modules, modules):
+        found = spec.find_spec(["xmlrpc", "frozen_alias"])
+        assert found.type is spec.ModuleType.PY_FROZEN
+        with pytest.raises(ImportError):
+            spec.find_spec(["xmlrpc", "not_frozen"])
 
 
 def test_no_import_done_for_missing_submodule_of_std_lib_named_package() -> None:
