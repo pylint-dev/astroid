@@ -57,6 +57,9 @@ _SuccessfulInferenceResultT_contra = TypeVar(
     bound=SuccessfulInferenceResult,
     contravariant=True,
 )
+_VisitedNodeT_contra = TypeVar(
+    "_VisitedNodeT_contra", bound="nodes.NodeNG", contravariant=True
+)
 
 ConstFactoryResult = Union[
     "nodes.List",
@@ -89,7 +92,9 @@ class InferFn(Protocol, Generic[_SuccessfulInferenceResultT_contra]):
     ) -> Iterator[InferenceResult]: ...  # pragma: no cover
 
 
-class TransformFn(Protocol, Generic[_SuccessfulInferenceResultT]):
+class TransformFn(Protocol, Generic[_VisitedNodeT_contra]):
+    """Take the visited node, return its replacement, or None to keep it."""
+
     def __call__(
-        self, node: _SuccessfulInferenceResultT, /
-    ) -> _SuccessfulInferenceResultT | None: ...  # pragma: no cover
+        self, node: _VisitedNodeT_contra, /
+    ) -> nodes.NodeNG | None: ...  # pragma: no cover
