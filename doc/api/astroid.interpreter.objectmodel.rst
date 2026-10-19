@@ -12,6 +12,7 @@ them up infers a value instead of failing.
 
    astroid.interpreter.objectmodel.ObjectModel
    astroid.interpreter.objectmodel.ModuleModel
+   astroid.interpreter.objectmodel.BaseFunctionModel
    astroid.interpreter.objectmodel.FunctionModel
    astroid.interpreter.objectmodel.ClassModel
    astroid.interpreter.objectmodel.SuperModel

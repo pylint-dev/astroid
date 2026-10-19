@@ -122,7 +122,13 @@ nitpick_ignore_regex = [
     (r"py:.*", r"(?:\w+\.)*_\w+(?:\.\w+)*"),
     # Same reason, for annotations written relative to their own module, e.g.
     # ``node_classes.NodeNG``. The name Sphinx sees has no module path in it.
-    (r"py:class", r"(?:arguments|constraint|node_classes|objectmodel|objects)\.\w+"),
+    # A generic base class can name several of them, e.g.
+    # ``BaseFunctionModel["nodes.FunctionDef | nodes.Lambda"]``.
+    (
+        r"py:class",
+        r"(?:arguments|bases|constraint|node_classes|nodes|objectmodel|objects)\.\w+"
+        r"(?: \| (?:bases|nodes|objects)\.\w+)*",
+    ),
     # ``Uninferable`` is a singleton object, not a class, so it can never be a
     # ``:class:`` target. Prose should link to :obj:`~astroid.Uninferable`.
     (r"py:class", r"Uninferable"),
