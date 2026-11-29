@@ -9,8 +9,7 @@ import pytest
 
 import astroid
 from astroid import bases, builder, nodes, objects, util
-from astroid.const import PY311_PLUS
-from astroid.exceptions import InferenceError
+from astroid.exceptions import AttributeInferenceError, InferenceError
 
 try:
     import six  # type: ignore[import]  # pylint: disable=unused-import
@@ -709,7 +708,7 @@ class TestContextManagerModel:
         # Test that the method is correctly bound
         assert isinstance(enter.bound, bases.Generator)
         assert enter.bound._proxied.qname() == "builtins.generator"
-        # Test that thet FunctionDef accepts no arguments except self
+        # Test that the FunctionDef accepts no arguments except self
         # NOTE: This probably shouldn't be double proxied, but this is a
         # quirck of the current model implementations.
         assert isinstance(enter._proxied._proxied, nodes.FunctionDef)
@@ -718,7 +717,7 @@ class TestContextManagerModel:
 
         exit_node = next(ast_nodes[1].infer())
         assert isinstance(exit_node, astroid.BoundMethod)
-        # Test that the FunctionDef accepts the arguments as defiend in the ObjectModel
+        # Test that the FunctionDef accepts the arguments as defined in the ObjectModel
         assert isinstance(exit_node._proxied._proxied, nodes.FunctionDef)
         assert len(exit_node._proxied._proxied.args.args) == 4
         assert exit_node._proxied._proxied.args.args[0].name == "self"
@@ -768,6 +767,21 @@ class GeneratorModelTest(unittest.TestCase):
         assert isinstance(exit_node, astroid.BoundMethod)
 
 
+@pytest.mark.parametrize("func_def", ["def", "async def"])
+def test_generator_has_no_descriptor_get(func_def: str) -> None:
+    node = builder.extract_node(f"""
+    {func_def} func():
+        yield
+    func() #@
+    """)
+    generator = next(node.infer())
+    assert isinstance(generator, bases.Generator)
+    with pytest.raises(AttributeInferenceError):
+        generator.getattr("__get__")
+    with pytest.raises(InferenceError):
+        list(generator.igetattr("__get__"))
+
+
 class ExceptionModelTest(unittest.TestCase):
     @staticmethod
     def test_valueerror_py3() -> None:
@@ -785,17 +799,11 @@ class ExceptionModelTest(unittest.TestCase):
         assert isinstance(args, astroid.Instance)
         assert args.qname() == "builtins.tuple"
         tb = next(ast_nodes[1].infer())
-        # Python 3.11: If 'contextlib' is loaded, '__traceback__'
-        # could be set inside '__exit__' method in
-        # which case 'err.__traceback__' will be 'Uninferable'
-        try:
+        # If 'contextlib' is loaded, '__traceback__' could be set inside
+        # '__exit__' method in which case 'err.__traceback__' will be 'Uninferable'
+        if tb is not util.Uninferable:
             assert isinstance(tb, astroid.Instance)
             assert tb.name == "traceback"
-        except AssertionError:
-            if PY311_PLUS:
-                assert tb == util.Uninferable
-            else:
-                raise
 
         with pytest.raises(InferenceError):
             next(ast_nodes[2].infer())
@@ -965,7 +973,7 @@ def test_lru_cache(parentheses) -> None:
 
 
 def test_class_annotations() -> None:
-    """Test that the `__annotations__` attribute is avaiable in the class scope"""
+    """Test that the `__annotations__` attribute is available in the class scope"""
     annotations, klass_attribute = builder.extract_node("""
         class Test:
             __annotations__  #@
