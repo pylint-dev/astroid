@@ -5,7 +5,6 @@
 import pytest
 
 try:
-    import numpy  # pylint: disable=unused-import
     import numpy.dtypes
 
     HAS_NUMPY_DTYPES = True
