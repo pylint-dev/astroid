@@ -318,6 +318,16 @@ Bug Fixes
 
   Closes #3378 (`#3378 <https://github.com/pylint-dev/astroid/issues/3378>`_)
 
+- Do not cache inference results that were truncated by the inference budget.
+  Caching them made inference results depend on the order in which modules were analysed.
+
+  Closes #3383
+  Closes #3464
+  Closes pylint-dev/pylint#11582
+  Refs pylint-dev/pylint#9549
+
+  Thanks to @budhitha for the astroid-only reproducer behind #3464. (`#3383 <https://github.com/pylint-dev/astroid/issues/3383>`_)
+
 - Prevent a ``TypeError`` in ``infer_typing_alias`` when ``_alias()`` is called with
   a non-integer constant second argument.
 
