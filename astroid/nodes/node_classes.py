@@ -1213,7 +1213,7 @@ class Assign(_base_nodes.AssignTypeNode, _base_nodes.Statement):
     """Class representing an :class:`ast.Assign` node.
 
     An :class:`Assign` is a statement where something is explicitly
-    asssigned to.
+    assigned to.
 
     >>> import astroid
     >>> node = astroid.extract_node('variable = range(10)')
@@ -1910,7 +1910,7 @@ class Compare(NodeNG):
         lhs = list(left_node.infer(context=context))
         # should we break early if first element is uninferable?
         for op, right_node in ops:
-            # eagerly evaluate rhs so that values can be re-used as lhs
+            # eagerly evaluate rhs so that values can be reused as lhs
             rhs = list(right_node.infer(context=context))
             try:
                 retval = self._do_compare(lhs, op, rhs)
@@ -3534,7 +3534,7 @@ class Slice(NodeNG):
     >>> node
     <Subscript l.1 at 0x...>
     >>> node.slice
-    <Slice l.1 at 0x...>
+    <Slice.slice l.1 at 0x...>
     """
 
     _astroid_fields = ("lower", "upper", "step")
@@ -3584,6 +3584,16 @@ class Slice(NodeNG):
         :returns: The qualified name of the type.
         """
         return "builtins.slice"
+
+    @property
+    def name(self) -> Literal["slice"]:
+        """The name of the type that this node represents.
+
+        Inferred builtin values such as ``Const`` or ``List`` expose the name
+        of their type through ``Instance``; a ``Slice`` is not an ``Instance``,
+        so it gives the name of ``builtins.slice`` explicitly.
+        """
+        return "slice"
 
     def display_type(self) -> Literal["Slice"]:
         """A human readable type of this node.
@@ -3734,7 +3744,9 @@ class Subscript(NodeNG):
         to the value's `getitem` method, which should
         handle each supported index type accordingly.
         """
-        from astroid import helpers  # pylint: disable=import-outside-toplevel
+        # pylint: disable-next=import-outside-toplevel
+        from astroid import helpers
+        from astroid.nodes import ClassDef  # pylint: disable=import-outside-toplevel
 
         found_one = False
         for value in self.value.infer(context):
@@ -3754,6 +3766,10 @@ class Subscript(NodeNG):
                     instance_as_index = helpers.class_instance_as_index(index)
                     if instance_as_index:
                         index_value = instance_as_index
+                    elif isinstance(value, ClassDef):
+                        # Subscripting a class, e.g. ``Container[Alias]``,
+                        # takes the index as a type argument, not as an integer.
+                        index_value = index
                 else:
                     index_value = index
 
@@ -4140,7 +4156,7 @@ class TypeAlias(_base_nodes.AssignTypeNode, _base_nodes.Statement):
             ],
             Generator[NodeNG],
         ]
-    ] = protocols.assign_assigned_stmts
+    ] = protocols.type_alias_assigned_stmts
 
 
 class TypeVar(_base_nodes.AssignTypeNode):
@@ -4616,6 +4632,14 @@ class DictUnpack(_base_nodes.NoChildrenNode):
     """Represents the unpacking of dicts into dicts using :pep:`448`."""
 
 
+# Functions for the ``conversion`` codes of ``FormattedValue``: ``!s``, ``!r``, ``!a``.
+_FORMAT_CONVERSIONS: dict[int, Callable[[object], str]] = {
+    ord("s"): str,
+    ord("r"): repr,
+    ord("a"): ascii,
+}
+
+
 class FormattedValue(NodeNG):
     """Class representing an :class:`ast.FormattedValue` node.
 
@@ -4729,7 +4753,11 @@ class FormattedValue(NodeNG):
                     uninferable_already_generated = True
                     continue
                 try:
-                    formatted = format(value_to_format, format_spec.value)
+                    convert = _FORMAT_CONVERSIONS.get(self.conversion)
+                    if convert is not None and isinstance(value, Const):
+                        formatted = format(convert(value.value), format_spec.value)
+                    else:
+                        formatted = format(value_to_format, format_spec.value)
                     yield Const(
                         formatted,
                         lineno=self.lineno,
@@ -5004,6 +5032,9 @@ class Unknown(_base_nodes.AssignTypeNode):
         )
 
     def qname(self) -> Literal["Unknown"]:
+        return "Unknown"
+
+    def pytype(self) -> Literal["Unknown"]:
         return "Unknown"
 
     def _infer(self, context: InferenceContext | None = None):

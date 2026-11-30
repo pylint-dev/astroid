@@ -72,6 +72,14 @@ POSSIBLE_PROPERTIES = {
 def _is_property(
     meth: nodes.FunctionDef | UnboundMethod, context: InferenceContext | None = None
 ) -> bool:
+    # An UnboundMethod can proxy a Lambda (a lambda already bound to an
+    # instance, like ``A().f``, then assigned in another class body) or even
+    # Uninferable, neither of which can carry decorators.
+    target = meth
+    while isinstance(target, UnboundMethod):
+        target = target._proxied
+    if not isinstance(target, nodes.FunctionDef):
+        return False
     decoratornames = meth.decoratornames(context=context)
     if PROPERTIES.intersection(decoratornames):
         return True
@@ -80,7 +88,11 @@ def _is_property(
         for name in decoratornames
         if not isinstance(name, UninferableBase)
     }
-    if any(name in stripped for name in POSSIBLE_PROPERTIES):
+    # The names are only a guess, and a property-like decorator only makes
+    # sense in a class body: a function elsewhere stays a function.
+    if any(name in stripped for name in POSSIBLE_PROPERTIES) and isinstance(
+        meth.parent.frame(), nodes.ClassDef
+    ):
         return True
 
     if not meth.decorators:
@@ -182,7 +194,12 @@ def _infer_stmts(
         try:
             stmt_constraints: set[Constraint] = set()
             for constraint_stmt, potential_constraints in constraints.items():
-                if not constraint_stmt.parent_of(stmt):
+                # pylint: disable-next=import-outside-toplevel
+                from astroid.constraint import constraint_applies
+
+                # Every constraint of the mapping is generated for the same node.
+                (expr,) = {constraint.node for constraint in potential_constraints}
+                if constraint_applies(constraint_stmt, stmt, expr):
                     stmt_constraints.update(potential_constraints)
             for inf in stmt.infer(context=context):
                 if all(
@@ -442,7 +459,7 @@ class Instance(BaseInstance):
 class UnboundMethod(Proxy):
     """A special node representing a method not bound to an instance."""
 
-    _proxied: nodes.FunctionDef | UnboundMethod
+    _proxied: nodes.FunctionDef | nodes.Lambda | UnboundMethod | UninferableBase
 
     special_attributes: (
         objectmodel.BoundMethodModel | objectmodel.UnboundMethodModel

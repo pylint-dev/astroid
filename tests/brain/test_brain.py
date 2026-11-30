@@ -314,10 +314,10 @@ class TypingBrain(unittest.TestCase):
            pass
         """)
         self.assertEqual(
-            [anc.name for anc in klass.ancestors()], ["X", "tuple", "object"]
+            [ancestor.name for ancestor in klass.ancestors()], ["X", "tuple", "object"]
         )
-        for anc in klass.ancestors():
-            self.assertFalse(anc.parent is None)
+        for ancestor in klass.ancestors():
+            self.assertFalse(ancestor.parent is None)
 
     def test_namedtuple_can_correctly_access_methods(self) -> None:
         klass, called = builder.extract_node("""
@@ -336,6 +336,54 @@ class TypingBrain(unittest.TestCase):
         inferred = next(called.infer())
         self.assertIsInstance(inferred, nodes.Const)
         self.assertEqual(inferred.value, 5)
+
+    def test_namedtuple_api_on_self(self) -> None:
+        """``self`` in a method has the namedtuple API and the tuple methods.
+
+        https://github.com/pylint-dev/pylint/issues/7891
+        """
+        klass, *attributes = builder.extract_node("""
+        from typing import NamedTuple
+
+        class X(NamedTuple): #@
+            a: int
+            b: str = "b"
+
+            def method(self):
+                self._asdict() #@
+                self._replace(a=1) #@
+                self._fields #@
+                self._make([1, "b"]) #@
+                type(self)._make([1, "b"]) #@
+                self._field_defaults #@
+                self.count #@
+                self.index #@
+        """)
+        asdict, replace, fields, make, type_make, field_defaults, count, index = (
+            next(attribute.infer()) for attribute in attributes
+        )
+        # pylint recognizes a typing.NamedTuple subclass by this ancestor.
+        assert [ancestor.qname() for ancestor in klass.ancestors()] == [
+            "typing.NamedTuple",
+            "builtins.tuple",
+            "builtins.object",
+        ]
+        assert isinstance(replace, astroid.Instance)
+        assert replace._proxied is klass
+        for made in (make, type_make):
+            assert isinstance(made, astroid.Instance)
+            assert made.name == "X"
+        # Instances, not ``()`` or ``{}``: the items are not known.
+        assert isinstance(asdict, astroid.Instance)
+        assert asdict.pytype() == "builtins.dict"
+        assert isinstance(fields, astroid.Instance)
+        assert fields.pytype() == "builtins.tuple"
+        assert isinstance(field_defaults, astroid.Instance)
+        assert field_defaults.pytype() == "builtins.dict"
+        for method, name in ((count, "count"), (index, "index")):
+            assert isinstance(method, astroid.BoundMethod)
+            assert method.name == name
+            assert method.parent.qname() == "builtins.tuple"
 
     def test_namedtuple_inference(self) -> None:
         klass = builder.extract_node("""
@@ -1383,6 +1431,16 @@ class TestLenBuiltinInference:
             def __len__(self):
                 return 57
         len(F)
+        """)
+        with pytest.raises(InferenceError):
+            next(node.infer())
+
+    def test_len_object_dunder_len_not_callable(self) -> None:
+        node = astroid.extract_node("""
+        import os
+        class F:
+            __len__ = os
+        len(F())
         """)
         with pytest.raises(InferenceError):
             next(node.infer())

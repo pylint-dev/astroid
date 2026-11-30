@@ -606,11 +606,12 @@ class GeneratorExp(ComprehensionScope):
     >>> import astroid
     >>> node = astroid.extract_node('(thing for thing in things if thing)')
     >>> node
-    <GeneratorExp l.1 at 0x...>
+    <GeneratorExp.<genexpr> l.1 at 0x...>
     """
 
     _astroid_fields = ("elt", "generators")
     _other_other_fields = ("locals",)
+    name = "<genexpr>"
     elt: NodeNG
     """The element that forms the output of the expression."""
 
@@ -661,11 +662,12 @@ class DictComp(ComprehensionScope):
     >>> import astroid
     >>> node = astroid.extract_node('{k:v for k, v in things if k > v}')
     >>> node
-    <DictComp l.1 at 0x...>
+    <DictComp.<dictcomp> l.1 at 0x...>
     """
 
     _astroid_fields = ("key", "value", "generators")
     _other_other_fields = ("locals",)
+    name = "<dictcomp>"
     key: NodeNG
     """What produces the keys."""
 
@@ -722,11 +724,12 @@ class SetComp(ComprehensionScope):
     >>> import astroid
     >>> node = astroid.extract_node('{thing for thing in things if thing}')
     >>> node
-    <SetComp l.1 at 0x...>
+    <SetComp.<setcomp> l.1 at 0x...>
     """
 
     _astroid_fields = ("elt", "generators")
     _other_other_fields = ("locals",)
+    name = "<setcomp>"
     elt: NodeNG
     """The element that forms the output of the expression."""
 
@@ -779,11 +782,12 @@ class ListComp(ComprehensionScope):
     >>> import astroid
     >>> node = astroid.extract_node('[thing for thing in things if thing]')
     >>> node
-    <ListComp l.1 at 0x...>
+    <ListComp.<listcomp> l.1 at 0x...>
     """
 
     _astroid_fields = ("elt", "generators")
     _other_other_fields = ("locals",)
+    name = "<listcomp>"
 
     elt: NodeNG
     """The element that forms the output of the expression."""
@@ -2027,7 +2031,10 @@ class ClassDef(
         if self.qname() == type_name:
             return True
 
-        return any(anc.qname() == type_name for anc in self.ancestors(context=context))
+        return any(
+            ancestor.qname() == type_name
+            for ancestor in self.ancestors(context=context)
+        )
 
     def _infer_type_call(self, caller, context):
         try:
@@ -2089,7 +2096,11 @@ class ClassDef(
         context: InferenceContext | None = None,
     ) -> Iterator[InferenceResult]:
         """infer what a class is returning when called"""
-        if self.is_subtype_of("builtins.type", context) and len(caller.args) == 3:
+        if (
+            caller is not None
+            and self.is_subtype_of("builtins.type", context)
+            and len(caller.args) == 3
+        ):
             result = self._infer_type_call(caller, context)
             yield result
             return
@@ -2460,16 +2471,39 @@ class ClassDef(
         try:
             attributes = self.getattr(name, context, class_context=class_context)
             # If we have more than one attribute, make sure that those starting from
-            # the second one are from the same scope. This is to account for modifications
-            # to the attribute happening *after* the attribute's definition (e.g. AugAssigns on lists)
+            # the second one are bound on the class owning the first one, in its module,
+            # such as ``cls.attr = value`` in one of its methods. This is to account for
+            # modifications to the attribute happening *after* the attribute's
+            # definition (e.g. AugAssigns on lists), while the attributes of the
+            # ancestors stay shadowed. Values bound from another module are left out,
+            # since they would depend on the order in which the modules are built.
             if len(attributes) > 1:
                 first_attr, attributes = attributes[0], attributes[1:]
-                first_scope = first_attr.parent.scope()
-                attributes = [first_attr] + [
-                    attr
-                    for attr in attributes
-                    if attr.parent and attr.parent.scope() == first_scope
-                ]
+                owner = next(
+                    (
+                        klass
+                        for klass in itertools.chain(
+                            (self,), self.ancestors(recurs=True, context=context)
+                        )
+                        if first_attr in klass.locals.get(name, ())
+                    ),
+                    None,
+                )
+                if owner is None:
+                    # The values come from the metaclass: keep those of the same scope.
+                    first_scope = first_attr.parent.scope()
+                    attributes = [first_attr] + [
+                        attr
+                        for attr in attributes
+                        if attr.parent and attr.parent.scope() == first_scope
+                    ]
+                else:
+                    owner_root = owner.root()
+                    attributes = [first_attr] + [
+                        attr
+                        for attr in attributes
+                        if attr in owner.locals[name] and attr.root() is owner_root
+                    ]
             functions = [attr for attr in attributes if isinstance(attr, FunctionDef)]
             setter = None
             for function in functions:
@@ -2548,7 +2582,12 @@ class ClassDef(
 
         def _valid_getattr(node):
             root = node.root()
-            return root.name != "builtins" and getattr(root, "pure_python", None)
+            # An uninferable __getattr__ has an Uninferable root.
+            return (
+                isinstance(root, Module)
+                and root.name != "builtins"
+                and root.pure_python
+            )
 
         try:
             return _valid_getattr(self.getattr("__getattr__", context)[0])

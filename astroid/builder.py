@@ -50,7 +50,11 @@ def open_source_file(filename: str) -> tuple[TextIOWrapper, str, str]:
     with open(filename, "rb") as byte_stream:
         encoding = detect_encoding(byte_stream.readline)[0]
     stream = open(filename, newline=None, encoding=encoding)
-    data = stream.read()
+    try:
+        data = stream.read()
+    except BaseException:
+        stream.close()
+        raise
     return stream, encoding, data
 
 
@@ -187,7 +191,7 @@ class AstroidBuilder(raw_building.InspectBuilder):
         path: str | None,
         is_stub: bool | None = None,
     ) -> tuple[nodes.Module, rebuilder.TreeRebuilder]:
-        """Build tree node from data and add some informations."""
+        """Build tree node from data and add some information."""
         try:
             node = _parse_string(data, type_comments=True, modname=modname)
         except (TypeError, ValueError, SyntaxError, MemoryError) as exc:
