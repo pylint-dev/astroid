@@ -165,14 +165,15 @@ def function_to_method(n, klass):
         if n.type == "property":
             return n
         if n.type != "staticmethod":
-            # pylint: disable-next=import-outside-toplevel
-            from astroid import objects
+            if not PY314_PLUS:
+                # pylint: disable-next=import-outside-toplevel
+                from astroid import objects
 
-            # Before Python 3.14, accessing a ``functools.partial`` through an
-            # instance does not bind ``self`` (3.13 defines ``__get__`` but warns
-            # and returns the same partial).
-            if isinstance(n, objects.PartialFunction) and not PY314_PLUS:
-                return n
+                # Before Python 3.14, accessing a ``functools.partial`` through
+                # an instance does not bind ``self`` (3.13 defines ``__get__``
+                # but warns and returns the same partial).
+                if isinstance(n, objects.PartialFunction):
+                    return n
             return bases.UnboundMethod(n)
     return n
 

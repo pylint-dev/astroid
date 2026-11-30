@@ -1886,13 +1886,8 @@ class TestFunctoolsPartial:
     def test_staticmethod_partial_class_attribute_unchanged() -> None:
         """``staticmethod(partial(...))`` inference is unchanged by the fix.
 
-        astroid currently cannot infer through ``staticmethod(partial(...))``
-        and yields ``Uninferable`` on every Python version, with and without
-        this fix (an observed pre-existing limitation, matched by the runtime
-        binding nothing there). The assertion pins the exact current behaviour
-        instead of a weak negative check: it deliberately fails if inference
-        of this pattern improves, so the test is then strengthened to check
-        the inferred node and value.
+        TODO: astroid cannot infer through ``staticmethod(partial(...))`` yet
+        and yields ``Uninferable``. Check the inferred partial once it can.
         """
         node = astroid.extract_node("""
         from functools import partial
@@ -1910,18 +1905,12 @@ class TestFunctoolsPartial:
 
     @staticmethod
     def test_partial_class_attribute_explicit_get() -> None:
-        """Baseline-preservation control for explicit ``__get__`` on a partial.
+        """An explicit ``__get__`` on a partial still infers a bound method.
 
-        This guards the descriptor path fixed for
-        https://github.com/pylint-dev/astroid/issues/3090 against crashes and
-        against behaviour changes from the version gate above: inference must
-        keep yielding a bound method here, exactly as on the unfixed baseline.
-
-        It does NOT validate runtime binding semantics: astroid's descriptor
-        path binds on every Python version and omits the bound ``self`` from
-        inferred call results, while the runtime only binds on 3.14 (3.13
-        warns and returns the unbound partial; 3.12 has no ``__get__``).
-        That mismatch is a pre-existing astroid limitation, unchanged here.
+        Guards the descriptor path of
+        https://github.com/pylint-dev/astroid/issues/3090. astroid binds here on
+        every Python version and leaves the bound ``self`` out of call results,
+        while the runtime only binds on 3.14: a known limitation.
         """
         ast_nodes = astroid.extract_node("""
         from functools import partial
