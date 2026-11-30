@@ -35,6 +35,10 @@ load-plugins=
 # Use multiple processes to speed up Pylint.
 jobs=1
 
+# Exit with an error on these messages even when their category would not
+# fail the run, so that a suppression nobody needs anymore fails CI.
+fail-on=useless-suppression
+
 # Allow loading of arbitrary C extensions. Extensions are imported into the
 # active Python interpreter and may run arbitrary code.
 unsafe-load-any-extension=no
