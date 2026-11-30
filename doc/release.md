@@ -36,8 +36,9 @@ Check the commit and then push to a release branch:
 - After the merge, recover the merged commits on `main` and tag the first one (the
   version should be `X.Y.Z`) as `vX.Y.Z` (For example: `v2.4.0`)
 - Push the tag.
-- Release the version on GitHub with the same name as the tag and copy and paste the
-  appropriate changelog in the description. This triggers the PyPI release.
+- Release the version on GitHub with the same name as the tag and copy and paste
+  `release_notes.md`, written by `tbump`, in the description. This triggers the PyPI
+  release.
 - Create a `maintenance/X.Y.x` (For example: `maintenance/2.4.x` from the `v2.4.0` tag.)
   based on the tag from the release. The maintenance branch are protected you won't be
   able to fix it after the fact if you create it from main.
@@ -90,8 +91,9 @@ is the version under development on `main`.)
   branch.
 - Checkout `maintenance/X.Y.x` and fast-forward to the new commit.
 - Create and push the tag: `git tag vX.Y-1.Z` && `git push --tags`
-- Release the version on GitHub with the same name as the tag and copy and paste the
-  appropriate changelog in the description. This triggers the PyPI release.
+- Release the version on GitHub with the same name as the tag and copy and paste
+  `release_notes.md`, written by `tbump`, in the description. This triggers the PyPI
+  release.
 - Freeze the main branch.
 - Branch `post-X.Y-1.Z` from `main`.
 - `git merge maintenance/X.Y-1.x`: this should have the changelog for `X.Y-1.Z+1` (For
