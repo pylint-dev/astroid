@@ -1,6 +1,0 @@
-Fix ``TypeError`` in ``ClassDef.ancestors()`` when ``typing.Tuple`` or
-``typing.Callable`` is first inferred with an exhausted inference context.
-The synthesized class was built with an uninferable base and reused for
-every later inference.
-
-Closes #3366
