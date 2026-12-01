@@ -460,19 +460,15 @@ def _unconstrained_range_end(
     return (end.end_lineno, end.end_col_offset)
 
 
-_preceding_guards_cache: dict[
-    nodes.NodeNG, dict[str, tuple[nodes.If | nodes.Assert, ...]]
-] = {}
-"""The asserts and ifs preceding each statement in its block, by the names and
-attribute names their test reads.
+_PRECEDING_GUARDS_ATTR = "_preceding_guards"
+"""The attribute caching, on each statement, the asserts and ifs preceding it in its
+block, by the names and attribute names their test reads.
 
 They do not depend on the constrained name, so they are computed once per block.
+The cache lives on the statement and not in a module-level mapping: such a mapping
+would keep every tree it saw alive, including the many short-lived trees that
+brains build on each inference.
 """
-
-
-def clear_preceding_guards_cache() -> None:
-    """Clear the cache of the guard statements preceding each statement."""
-    _preceding_guards_cache.clear()
 
 
 def _add_guards_constraints(
@@ -518,7 +514,10 @@ def _preceding_guards(
     attribute names their test reads: a test that does not read a name cannot
     constrain it.
     """
-    if (cached := _preceding_guards_cache.get(stmt)) is not None:
+    cached: dict[str, tuple[nodes.If | nodes.Assert, ...]] | None = getattr(
+        stmt, _PRECEDING_GUARDS_ATTR, None
+    )
+    if cached is not None:
         return cached
     try:
         stmts = stmt.parent.child_sequence(stmt)
@@ -529,12 +528,15 @@ def _preceding_guards(
     # share the same mapping.
     guards: dict[str, tuple[nodes.If | nodes.Assert, ...]] = {}
     for sibling in stmts:
-        _preceding_guards_cache[sibling] = guards
+        setattr(sibling, _PRECEDING_GUARDS_ATTR, guards)
+        if sibling is stmt:
+            cached = guards
         if isinstance(sibling, (nodes.If, nodes.Assert)):
             guards = guards.copy()
             for name in _read_names(sibling.test):
                 guards[name] = (*guards.get(name, ()), sibling)
-    return _preceding_guards_cache[stmt]
+    assert cached is not None
+    return cached
 
 
 def _read_names(test: nodes.NodeNG) -> set[str]:
