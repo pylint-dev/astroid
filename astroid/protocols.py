@@ -99,8 +99,15 @@ for _KEY, _IMPL in list(BIN_OP_IMPL.items()):
     BIN_OP_IMPL[_KEY + "="] = _IMPL
 
 
+# Size above which inference does not build a str, bytes, int, list or tuple
+# (from *, +, << or %), and yields Uninferable instead. Tests lower it to
+# exercise the guards with small values, so it is read when inferring.
+# _old_style_format_too_large assumes it is below 1e9.
+_MAX_INFERRED_SIZE = 1e8
+
+
 def _old_style_format_too_large(template: str | bytes, values: object) -> bool:
-    """Whether ``template % values`` would exceed the 1e8 size cap.
+    """Whether ``template % values`` would exceed ``_MAX_INFERRED_SIZE``.
 
     Walks the conversion specifiers the way CPython parses them, resolving
     ``*`` width/precision fields from the positional arguments.
@@ -142,7 +149,7 @@ def _old_style_format_too_large(template: str | bytes, values: object) -> bool:
                     star = args[index]
                     index += 1
                     # A negative width means left-justify with that magnitude.
-                    if isinstance(star, int) and abs(star) > 1e8:
+                    if isinstance(star, int) and abs(star) > _MAX_INFERRED_SIZE:
                         return True
             else:
                 start = i
@@ -150,7 +157,7 @@ def _old_style_format_too_large(template: str | bytes, values: object) -> bool:
                     i += 1
                 digits = template[start:i]
                 # len > 9 already exceeds the cap and avoids int() choking.
-                if digits and (len(digits) > 9 or int(digits) > 1e8):
+                if digits and (len(digits) > 9 or int(digits) > _MAX_INFERRED_SIZE):
                     return True
         while i < end and template[i] in "hlL":
             i += 1
@@ -190,7 +197,7 @@ def const_infer_binary_op(
             if (
                 isinstance(sequence, (str, bytes))
                 and isinstance(count, int)
-                and len(sequence) * count > 1e8
+                and len(sequence) * count > _MAX_INFERRED_SIZE
             ):
                 yield util.Uninferable
                 return
@@ -200,7 +207,7 @@ def const_infer_binary_op(
             operator == "<<"
             and isinstance(self.value, int)
             and isinstance(other.value, int)
-            and other.value > 1e8
+            and other.value > _MAX_INFERRED_SIZE
         ):
             yield util.Uninferable
             return
@@ -209,7 +216,7 @@ def const_infer_binary_op(
             operator == "+"
             and isinstance(self.value, (str, bytes))
             and isinstance(other.value, type(self.value))
-            and len(self.value) + len(other.value) > 1e8
+            and len(self.value) + len(other.value) > _MAX_INFERRED_SIZE
         ):
             yield util.Uninferable
             return
@@ -250,7 +257,7 @@ def _multiply_seq_by_int(
     if not (value > 0 and self.elts):
         node.elts = []
         return node
-    if len(self.elts) * value > 1e8:
+    if len(self.elts) * value > _MAX_INFERRED_SIZE:
         node.elts = [util.Uninferable]
         return node
     filtered_elts = (
@@ -300,7 +307,7 @@ def tl_infer_binary_op(
         isinstance(other, (nodes.List, nodes.Tuple)) and operator == "+="
     ):
         # Don't build (and infer every element of) an overly large sequence.
-        if len(self.elts) + len(other.elts) > 1e8:
+        if len(self.elts) + len(other.elts) > _MAX_INFERRED_SIZE:
             yield util.Uninferable
             return
         node = self.__class__(parent=opnode)
