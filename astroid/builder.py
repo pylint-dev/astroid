@@ -17,6 +17,7 @@ import textwrap
 import types
 import warnings
 from collections.abc import Collection, Iterator, Sequence
+from functools import cache
 from io import TextIOWrapper
 from tokenize import detect_encoding
 from typing import TYPE_CHECKING, cast
@@ -287,6 +288,10 @@ class AstroidBuilder(raw_building.InspectBuilder):
                 except AttributeError:
                     # XXX log error
                     continue
+                if _CONSTANT_ROOTS and inferred.root() in _CONSTANT_ROOTS:
+                    # Shared between inferences: the analysed code must not
+                    # change it, see _extract_constant_node.
+                    continue
                 values = iattrs.setdefault(node.attrname, [])
                 if node in values:
                     continue
@@ -499,6 +504,23 @@ def _extract_single_node(code: str, module_name: str = "") -> nodes.NodeNG:
     if isinstance(ret, list):
         return ret[0]
     return ret
+
+
+# Roots of the trees built by _extract_constant_node, cleared with its cache.
+_CONSTANT_ROOTS: set[nodes.Module] = set()
+
+
+@cache
+def _extract_constant_node(code: str) -> nodes.NodeNG:
+    """Extract the node of code once, for code that the analysed code cannot change.
+
+    Brains build the same trees on many inferences. They share the node built
+    here instead, so it must not be modified: delayed_assattr does not add the
+    attributes that the analysed code assigns to it.
+    """
+    node = _extract_single_node(code)
+    _CONSTANT_ROOTS.add(node.root())
+    return node
 
 
 def _parse_string(

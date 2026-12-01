@@ -530,9 +530,8 @@ class NodeNG:
                 continue
             yield from child_node.nodes_of_class(klass, skip_klass)
 
-    @cached_property
-    def _assign_nodes_in_scope(self) -> list[nodes.Assign]:
-        return []
+    def _get_assign_nodes(self) -> Iterator[nodes.Assign]:
+        yield from ()
 
     def _get_name_nodes(self):
         for child_node in self.get_children():

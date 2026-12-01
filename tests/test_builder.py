@@ -1123,3 +1123,13 @@ class StubBuildTest(unittest.TestCase):
         assert isinstance(func.body[0], nodes.Expr)
         assert isinstance(func.body[0].value, nodes.Const)
         assert func.body[0].value.value is ...
+
+
+def test_extract_constant_node_is_built_once() -> None:
+    """The same code gives the same node until the cache is cleared."""
+    apple = builder._extract_constant_node("apple = 1")
+    assert builder._extract_constant_node("apple = 1") is apple
+    assert builder._extract_constant_node("banana = 2") is not apple
+
+    AstroidManager().clear_cache()
+    assert builder._extract_constant_node("apple = 1") is not apple

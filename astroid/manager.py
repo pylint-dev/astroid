@@ -468,6 +468,7 @@ class AstroidManager:
         # import here because of cyclic imports
         # pylint: disable=import-outside-toplevel
         from astroid.brain.helpers import register_all_brains
+        from astroid.builder import _CONSTANT_ROOTS, _extract_constant_node
         from astroid.inference_tip import clear_inference_tip_cache
         from astroid.interpreter._import.spec import (
             _find_spec,
@@ -496,8 +497,10 @@ class AstroidManager:
             ClassDef._metaclass_lookup_attribute,
             _find_spec,
             _is_setuptools_namespace,
+            _extract_constant_node,
         ):
             lru_cache.cache_clear()  # type: ignore[attr-defined]
+        _CONSTANT_ROOTS.clear()
 
         for finder in spec._SPEC_FINDERS:
             finder.find_module.cache_clear()
