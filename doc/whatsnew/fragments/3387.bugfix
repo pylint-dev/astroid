@@ -1,0 +1,6 @@
+Fix a memory leak in the narrowing of values after guard statements. Every tree
+it saw was kept alive until the end of the run, including the many short-lived
+trees that brains build on each inference. Memory use when linting astropy's
+``test_quantity.py`` went from 250 MB to 1.6 GB.
+
+Refs #3387
