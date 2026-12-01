@@ -8,6 +8,7 @@ import contextlib
 import unittest
 from collections.abc import Callable, Iterator
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -458,9 +459,17 @@ class ProtocolTests(unittest.TestCase):
 
     @staticmethod
     def test_uninferable_list_concatenation() -> None:
-        """The concatenated list would be prohibitively expensive to build."""
-        parsed = extract_node("([1] * 50000001) + ([1] * 50000001)")
-        assert parsed.inferred() == [Uninferable]
+        """The concatenated list would be prohibitively expensive to build.
+
+        Lower the cap so the operands stay small: with the real one, they
+        hold 50 million elements each and inference walks them all several
+        times, which takes minutes under coverage on PyPy.
+        """
+        with mock.patch.object(protocols, "_MAX_INFERRED_SIZE", 10):
+            at_cap = extract_node("([1] * 5) + ([1] * 5)").inferred()
+            above_cap = extract_node("([1] * 5) + ([1] * 6)").inferred()
+        assert [len(node.elts) for node in at_cap] == [10]
+        assert above_cap == [Uninferable]
 
     @staticmethod
     def test_uninferable_oversized_percent_formatting() -> None:
