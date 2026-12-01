@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import gc
+import weakref
 from unittest.mock import patch
 
 import pytest
@@ -13,6 +15,8 @@ import pytest
 from astroid import builder, nodes
 from astroid.bases import Instance
 from astroid.constraint import _CompoundConstraint, constraint_applies
+from astroid.context import _invalidate_cache
+from astroid.nodes._base_nodes import LookupMixIn
 from astroid.util import Uninferable
 
 
@@ -2507,3 +2511,26 @@ def test_not_isinstance_pep604_union(
     assert len(inferred) == 2
     assert inferred[0].value == satisfy_val
     assert inferred[1] is Uninferable
+
+
+def test_guards_cache_does_not_keep_trees_alive() -> None:
+    """The cache of the guards preceding a statement must not outlive the tree.
+
+    Brains build new trees on each inference, so keeping them would make memory
+    grow without bound.
+    """
+    node = builder.extract_node("""
+    def eat(fruit = None):
+        if fruit is None:
+            return
+        fruit  #@
+    """)
+    node.inferred()
+    tree = weakref.ref(node.root())
+    del node
+    # Clear the bounded caches that hold nodes, but not the guards cache as
+    # MANAGER.clear_cache() would.
+    _invalidate_cache()
+    LookupMixIn.lookup.cache_clear()  # pylint: disable=no-member
+    gc.collect()
+    assert tree() is None
