@@ -17,12 +17,12 @@ import textwrap
 import types
 import warnings
 from collections.abc import Collection, Iterator, Sequence
+from functools import cache
 from io import TextIOWrapper
 from tokenize import detect_encoding
 from typing import TYPE_CHECKING, cast
 
 from astroid import bases, modutils, nodes, raw_building, rebuilder, util
-from astroid._ast import ParserModule, get_parser_module
 from astroid.const import PY312_PLUS, PY314_PLUS
 from astroid.exceptions import AstroidBuildingError, AstroidSyntaxError, InferenceError
 
@@ -51,7 +51,11 @@ def open_source_file(filename: str) -> tuple[TextIOWrapper, str, str]:
     with open(filename, "rb") as byte_stream:
         encoding = detect_encoding(byte_stream.readline)[0]
     stream = open(filename, newline=None, encoding=encoding)
-    data = stream.read()
+    try:
+        data = stream.read()
+    except BaseException:
+        stream.close()
+        raise
     return stream, encoding, data
 
 
@@ -149,10 +153,14 @@ class AstroidBuilder(raw_building.InspectBuilder):
             return self._post_build(module, builder, encoding)
 
     def string_build(
-        self, data: str, modname: str = "", path: str | None = None
+        self,
+        data: str,
+        modname: str = "",
+        path: str | None = None,
+        is_stub: bool | None = None,
     ) -> nodes.Module:
         """Build astroid from source code string."""
-        module, builder = self._data_build(data, modname, path)
+        module, builder = self._data_build(data, modname, path, is_stub=is_stub)
         module.file_bytes = data.encode("utf-8")
         return self._post_build(module, builder, "utf-8")
 
@@ -178,13 +186,15 @@ class AstroidBuilder(raw_building.InspectBuilder):
         return module
 
     def _data_build(
-        self, data: str, modname: str, path: str | None
+        self,
+        data: str,
+        modname: str,
+        path: str | None,
+        is_stub: bool | None = None,
     ) -> tuple[nodes.Module, rebuilder.TreeRebuilder]:
-        """Build tree node from data and add some informations."""
+        """Build tree node from data and add some information."""
         try:
-            node, parser_module = _parse_string(
-                data, type_comments=True, modname=modname
-            )
+            node = _parse_string(data, type_comments=True, modname=modname)
         except (TypeError, ValueError, SyntaxError, MemoryError) as exc:
             raise AstroidSyntaxError(
                 "Parsing Python code failed:\n{error}",
@@ -206,7 +216,9 @@ class AstroidBuilder(raw_building.InspectBuilder):
                 path is not None
                 and os.path.splitext(os.path.basename(path))[0] == "__init__"
             )
-        builder = rebuilder.TreeRebuilder(self._manager, parser_module, data)
+        if is_stub is None:
+            is_stub = path is not None and path.endswith(".pyi")
+        builder = rebuilder.TreeRebuilder(self._manager, data, is_stub=is_stub)
         module = builder.visit_module(node, modname, node_file, package)
         return module, builder
 
@@ -276,6 +288,10 @@ class AstroidBuilder(raw_building.InspectBuilder):
                 except AttributeError:
                     # XXX log error
                     continue
+                if _CONSTANT_ROOTS and inferred.root() in _CONSTANT_ROOTS:
+                    # Shared between inferences: the analysed code must not
+                    # change it, see _extract_constant_node.
+                    continue
                 values = iattrs.setdefault(node.attrname, [])
                 if node in values:
                     continue
@@ -295,22 +311,25 @@ def parse(
     module_name: str = "",
     path: str | None = None,
     apply_transforms: bool = True,
+    is_stub: bool | None = None,
 ) -> nodes.Module:
     """Parses a source string in order to obtain an astroid AST from it.
 
-    :param str code: The code for the module.
-    :param str module_name: The name for the module, if any
-    :param str path: The path for the module
-    :param bool apply_transforms:
+    :param code: The code for the module.
+    :param module_name: The name for the module, if any
+    :param path: The path for the module
+    :param apply_transforms:
         Apply the transforms for the give code. Use it if you
         don't want the default transforms to be applied.
+    :param is_stub: Whether to treat the code as a ``.pyi`` stub.
+        When ``None``, auto-detected from *path*.
     """
     # pylint: disable-next=import-outside-toplevel
     from astroid.manager import AstroidManager
 
     code = textwrap.dedent(code)
     builder = AstroidBuilder(AstroidManager(), apply_transforms=apply_transforms)
-    return builder.string_build(code, modname=module_name, path=path)
+    return builder.string_build(code, modname=module_name, path=path, is_stub=is_stub)
 
 
 def _extract_expressions(node: nodes.NodeNG) -> Iterator[nodes.NodeNG]:
@@ -322,7 +341,6 @@ def _extract_expressions(node: nodes.NodeNG) -> Iterator[nodes.NodeNG]:
     replacing it by the wrapped expression inside the parent.
 
     :param node: An astroid node.
-    :type node:  astroid.bases.NodeNG
     :yields: The sequence of wrapped expressions on the modified tree
     expression can be found.
     """
@@ -362,12 +380,9 @@ def _find_statement_by_line(node: nodes.NodeNG, line: int) -> nodes.NodeNG | Non
     recursively.
 
     :param node: An astroid node.
-    :type node: astroid.bases.NodeNG
     :param line: The line number of the statement to extract.
-    :type line: int
     :returns: The statement on the line, or None if no statement for the line
       can be found.
-    :rtype:  astroid.bases.NodeNG or None
     """
     if isinstance(node, (nodes.ClassDef, nodes.FunctionDef, nodes.MatchCase)):
         # This is an inaccuracy in the AST: the nodes that can be
@@ -395,18 +410,21 @@ def extract_node(code: str, module_name: str = "") -> nodes.NodeNG | list[nodes.
     Statements:
      To extract one or more statement nodes, append #@ to the end of the line
 
-     Examples:
-       >>> def x():
-       >>>   def y():
-       >>>     return 1 #@
+     Examples::
 
-       The return statement will be extracted.
+       def x():
+         def y():
+           return 1 #@
 
-       >>> class X(object):
-       >>>   def meth(self): #@
-       >>>     pass
+     The return statement will be extracted.
 
-      The function object 'meth' will be extracted.
+     ::
+
+       class X(object):
+         def meth(self): #@
+           pass
+
+     The function object 'meth' will be extracted.
 
     Expressions:
      To extract arbitrary expressions, surround them with the fake
@@ -415,19 +433,24 @@ def extract_node(code: str, module_name: str = "") -> nodes.NodeNG | list[nodes.
      node's parent attribute) will look like the function call was
      never there in the first place.
 
-     Examples:
-       >>> a = __(1)
+     Examples::
 
-       The const node will be extracted.
+       a = __(1)
 
-       >>> def x(d=__(foo.bar)): pass
+     The const node will be extracted.
 
-       The node containing the default argument will be extracted.
+     ::
 
-       >>> def foo(a, b):
-       >>>   return 0 < __(len(a)) < b
+       def x(d=__(foo.bar)): pass
 
-       The node containing the function call 'len' will be extracted.
+     The node containing the default argument will be extracted.
+
+     ::
+
+       def foo(a, b):
+         return 0 < __(len(a)) < b
+
+     The node containing the function call 'len' will be extracted.
 
     If no statements or expressions are selected, the last toplevel
     statement will be returned.
@@ -437,9 +460,9 @@ def extract_node(code: str, module_name: str = "") -> nodes.NodeNG | list[nodes.
 
     For convenience, singleton lists are unpacked.
 
-    :param str code: A piece of Python code that is parsed as
-    a module. Will be passed through textwrap.dedent first.
-    :param str module_name: The name of the module.
+    :param code: A piece of Python code that is parsed as
+        a module. Will be passed through textwrap.dedent first.
+    :param module_name: The name of the module.
     :returns: The designated node from the parse tree, or a list of nodes.
     """
 
@@ -483,13 +506,29 @@ def _extract_single_node(code: str, module_name: str = "") -> nodes.NodeNG:
     return ret
 
 
+# Roots of the trees built by _extract_constant_node, cleared with its cache.
+_CONSTANT_ROOTS: set[nodes.Module] = set()
+
+
+@cache
+def _extract_constant_node(code: str) -> nodes.NodeNG:
+    """Extract the node of code once, for code that the analysed code cannot change.
+
+    Brains build the same trees on many inferences. They share the node built
+    here instead, so it must not be modified: delayed_assattr does not add the
+    attributes that the analysed code assigns to it.
+    """
+    node = _extract_single_node(code)
+    _CONSTANT_ROOTS.add(node.root())
+    return node
+
+
 def _parse_string(
     data: str, type_comments: bool = True, modname: str | None = None
-) -> tuple[ast.Module, ParserModule]:
-    parser_module = get_parser_module(type_comments=type_comments)
+) -> ast.Module:
     try:
-        parsed = parser_module.parse(
-            data + "\n", type_comments=type_comments, filename=modname
+        parsed = ast.parse(
+            data + "\n", filename=modname or "<unknown>", type_comments=type_comments
         )
     except SyntaxError as exc:
         # If the type annotations are misplaced for some reason, we do not want
@@ -500,6 +539,5 @@ def _parse_string(
         if not (type_annot_related and type_comments):
             raise
 
-        parser_module = get_parser_module(type_comments=False)
-        parsed = parser_module.parse(data + "\n", type_comments=False)
-    return parsed, parser_module
+        parsed = ast.parse(data + "\n", type_comments=False)
+    return parsed

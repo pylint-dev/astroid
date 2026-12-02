@@ -4,13 +4,10 @@
 
 """Python modules manipulation utility functions.
 
-:type PY_SOURCE_EXTS: tuple(str)
 :var PY_SOURCE_EXTS: list of possible python source file extension
 
-:type STD_LIB_DIRS: set of str
 :var STD_LIB_DIRS: directories where standard modules are located
 
-:type BUILTIN_MODULES: dict
 :var BUILTIN_MODULES: dictionary with builtin module names has key
 """
 
@@ -34,7 +31,7 @@ from astroid.const import IS_JYTHON
 from astroid.interpreter._import import spec, util
 
 if sys.platform.startswith("win"):
-    PY_SOURCE_EXTS = ("py", "pyw", "pyi")
+    PY_SOURCE_EXTS: tuple[str, ...] = ("py", "pyw", "pyi")
     PY_SOURCE_EXTS_STUBS_FIRST = ("pyi", "pyw", "py")
     PY_COMPILED_EXTS = ("dll", "pyd")
 else:
@@ -42,10 +39,16 @@ else:
     PY_SOURCE_EXTS_STUBS_FIRST = ("pyi", "py")
     PY_COMPILED_EXTS = ("so",)
 
+# Bytecode extensions are platform-independent, unlike PY_COMPILED_EXTS above.
+PY_BYTECODE_EXTS = ("pyc", "pyo")
+
 
 # TODO: Adding `platstdlib` is a fix for a workaround in virtualenv. At some point we should
 # revisit whether this is still necessary. See https://github.com/pylint-dev/astroid/pull/1323.
-STD_LIB_DIRS = {sysconfig.get_path("stdlib"), sysconfig.get_path("platstdlib")}
+STD_LIB_DIRS: set[str] = {
+    sysconfig.get_path("stdlib"),
+    sysconfig.get_path("platstdlib"),
+}
 
 if os.name == "nt":
     STD_LIB_DIRS.add(os.path.join(sys.prefix, "dlls"))
@@ -90,7 +93,7 @@ if os.name == "posix":
         STD_LIB_DIRS.add(_posix_path("lib64"))
 
 EXT_LIB_DIRS = {sysconfig.get_path("purelib"), sysconfig.get_path("platlib")}
-BUILTIN_MODULES = dict.fromkeys(sys.builtin_module_names, True)
+BUILTIN_MODULES: dict[str, bool] = dict.fromkeys(sys.builtin_module_names, True)
 
 
 class NoSourceFile(Exception):
@@ -151,12 +154,10 @@ def _cache_normalize_path(path: str) -> str:
 def load_module_from_name(dotted_name: str) -> types.ModuleType:
     """Load a Python module from its name.
 
-    :type dotted_name: str
     :param dotted_name: python name of a module or package
 
     :raise ImportError: if the module or package is not found
 
-    :rtype: module
     :return: the loaded module
     """
     try:
@@ -206,12 +207,10 @@ def load_module_from_modpath(parts: Sequence[str]) -> types.ModuleType:
 def load_module_from_file(filepath: str) -> types.ModuleType:
     """Load a Python module from it's path.
 
-    :type filepath: str
     :param filepath: path to the python module or package
 
     :raise ImportError: if the module or package is not found
 
-    :rtype: module
     :return: the loaded module
     """
     modpath = modpath_from_file(filepath)
@@ -221,11 +220,12 @@ def load_module_from_file(filepath: str) -> types.ModuleType:
 def check_modpath_has_init(path: str, mod_path: list[str]) -> bool:
     """Check there are some __init__.py all along the way."""
     modpath: list[str] = []
+    search_path = path
     for part in mod_path:
         modpath.append(part)
         path = os.path.join(path, part)
         if not _has_init(path):
-            old_namespace = util.is_namespace(".".join(modpath))
+            old_namespace = util.is_namespace(".".join(modpath), search_path)
             if not old_namespace:
                 return False
     return True
@@ -309,17 +309,15 @@ def modpath_from_file(filename: str, path: list[str] | None = None) -> list[str]
 
     This function will return the name of a module or package split on `.`.
 
-    :type filename: str
     :param filename: file's path for which we want the module's name
 
-    :type Optional[List[str]] path:
+    :param path:
       Optional list of paths where the module or package should be
       searched, additionally to sys.path
 
     :raise ImportError:
       if the corresponding module's name has not been found
 
-    :rtype: list(str)
     :return: the corresponding split module's name
     """
     return modpath_from_file_with_callback(filename, path, check_modpath_has_init)
@@ -480,6 +478,14 @@ def get_module_files(
     return files
 
 
+def _is_compiled_ext(ext: str) -> bool:
+    """Return whether ``ext`` (without leading dot) names a compiled module:
+    bytecode (.pyc/.pyo) or a binary extension module (.so/.pyd/.dll). Such
+    files are never source.
+    """
+    return ext in PY_BYTECODE_EXTS or ext in PY_COMPILED_EXTS
+
+
 def get_source_file(
     filename: str, include_no_ext: bool = False, prefer_stubs: bool = False
 ) -> str:
@@ -496,7 +502,25 @@ def get_source_file(
     filename = os.path.abspath(_path_from_filename(filename))
     base, orig_ext = os.path.splitext(filename)
     orig_ext = orig_ext.lstrip(".")
-    if orig_ext not in PY_SOURCE_EXTS and os.path.exists(f"{base}.{orig_ext}"):
+    extension_suffix = max(
+        (
+            suffix
+            for suffix in importlib.machinery.EXTENSION_SUFFIXES
+            if filename.endswith(suffix)
+        ),
+        key=len,
+        default=None,
+    )
+    if extension_suffix is not None:
+        base = filename[: -len(extension_suffix)]
+    # A non-standard extension (e.g. a custom suffix) is returned as-is, but a
+    # compiled file falls through to the lookup below so its .py/.pyi stub is
+    # found instead.
+    if (
+        orig_ext not in PY_SOURCE_EXTS
+        and not _is_compiled_ext(orig_ext)
+        and os.path.exists(f"{base}.{orig_ext}")
+    ):
         return f"{base}.{orig_ext}"
     for ext in PY_SOURCE_EXTS_STUBS_FIRST if prefer_stubs else PY_SOURCE_EXTS:
         source_path = f"{base}.{ext}"
@@ -517,6 +541,24 @@ def is_python_source(filename: str | None) -> bool:
 def is_stdlib_module(modname: str) -> bool:
     """Return: True if the modname is in the standard library"""
     return modname.split(".")[0] in stdlib_module_names
+
+
+def is_stdlib_path(filename: str) -> bool:
+    """Return: True if the file is located in the standard library.
+
+    site-packages sits below one of the standard library directories in a
+    virtualenv, so external locations are rejected first.
+    """
+    filename = _normalize_path(filename)
+    if any(
+        filename.startswith(_cache_normalize_path(entry) + os.sep)
+        for entry in EXT_LIB_DIRS
+    ):
+        return False
+    return any(
+        filename.startswith(_cache_normalize_path(entry) + os.sep)
+        for entry in STD_LIB_DIRS
+    )
 
 
 def module_in_path(modname: str, path: str | Iterable[str]) -> bool:
@@ -544,9 +586,9 @@ def module_in_path(modname: str, path: str | Iterable[str]) -> bool:
     filename = _normalize_path(filename)
 
     if isinstance(path, str):
-        return filename.startswith(_cache_normalize_path(path))
+        return _is_subpath(filename, _cache_normalize_path(path))
 
-    return any(filename.startswith(_cache_normalize_path(entry)) for entry in path)
+    return any(_is_subpath(filename, _cache_normalize_path(entry)) for entry in path)
 
 
 def is_relative(modname: str, from_file: str) -> bool:
@@ -636,7 +678,7 @@ def _has_init(directory: str) -> str | None:
     else return None.
     """
     mod_or_pack = os.path.join(directory, "__init__")
-    for ext in (*PY_SOURCE_EXTS, "pyc", "pyo"):
+    for ext in (*PY_SOURCE_EXTS, *PY_BYTECODE_EXTS):
         if os.path.exists(mod_or_pack + "." + ext):
             return mod_or_pack + "." + ext
     return None

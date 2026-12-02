@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import itertools
 import re
-import string
 from collections.abc import Callable, Iterable, Iterator
-from functools import partial
-from typing import TYPE_CHECKING, NoReturn, cast
+from functools import lru_cache, partial
+from typing import NoReturn, cast
 
 from astroid import arguments, helpers, nodes, objects, util
+from astroid.bases import Instance
 from astroid.builder import AstroidBuilder
 from astroid.context import InferenceContext
 from astroid.exceptions import (
@@ -32,9 +32,6 @@ from astroid.typing import (
     SuccessfulInferenceResult,
 )
 
-if TYPE_CHECKING:
-    from astroid.bases import Instance
-
 ContainerObjects = (
     objects.FrozenSet | objects.DictItems | objects.DictKeys | objects.DictValues
 )
@@ -50,22 +47,33 @@ OBJECT_DUNDER_NEW = "object.__new__"
 # eagerly build a multi-gigabyte string during inference.
 _MAX_FORMAT_FIELD_SIZE = int(1e8)
 
+# Largest str/bytes constant we are willing to expand into one node per
+# character when inferring container calls and dict.fromkeys.
+_MAX_INFERABLE_STR_LEN = int(1e8)
 
-class _BoundedFormatter(string.Formatter):
-    """A ``str.format`` implementation that refuses oversized width/precision.
 
-    The only multi-digit numbers in a format spec are the width and the
-    precision, so bailing when any digit run exceeds the limit covers both.
-    Nested replacement fields ("{:>{}}") are already resolved by ``Formatter``
-    before ``format_field`` runs, so this also catches sizes passed as
-    arguments.
-    """
+@lru_cache(maxsize=1)
+def _get_bounded_formatter():
+    """Build the formatter lazily: importing ``string`` is costly at import time."""
+    import string  # pylint: disable=import-outside-toplevel
 
-    def format_field(self, value: object, format_spec: str) -> str:
-        for size in re.findall(r"\d+", format_spec):
-            if int(size) > _MAX_FORMAT_FIELD_SIZE:
-                raise ValueError("format field size exceeds inference limit")
-        return cast(str, super().format_field(value, format_spec))
+    class _BoundedFormatter(string.Formatter):
+        """A ``str.format`` implementation that refuses oversized width/precision.
+
+        The only multi-digit numbers in a format spec are the width and the
+        precision, so bailing when any digit run exceeds the limit covers both.
+        Nested replacement fields ("{:>{}}") are already resolved by ``Formatter``
+        before ``format_field`` runs, so this also catches sizes passed as
+        arguments.
+        """
+
+        def format_field(self, value: object, format_spec: str) -> str:
+            for size in re.findall(r"\d+", format_spec):
+                if int(size) > _MAX_FORMAT_FIELD_SIZE:
+                    raise ValueError("format field size exceeds inference limit")
+            return cast(str, super().format_field(value, format_spec))
+
+    return _BoundedFormatter()
 
 
 STR_CLASS = """
@@ -184,17 +192,19 @@ def on_bootstrap():
     )
 
 
-def _builtin_filter_predicate(node, builtin_name) -> bool:
+def _builtin_dispatch_predicate(node: nodes.Call) -> bool:
     # pylint: disable = too-many-boolean-expressions
+    # This runs on every Call node, so the checks are ordered by cost: each one
+    # is a constant-time attribute or type check, except ``node.root()``, which
+    # walks up every parent to the module and must stay last.
     if (
-        builtin_name == "type"
-        and node.root().name == "re"
-        and isinstance(node.func, nodes.Name)
+        isinstance(node.func, nodes.Name)
         and node.func.name == "type"
         and isinstance(node.parent, nodes.Assign)
         and len(node.parent.targets) == 1
         and isinstance(node.parent.targets[0], nodes.AssignName)
         and node.parent.targets[0].name in {"Pattern", "Match"}
+        and node.root().name == "re"
     ):
         # Handle re.Pattern and re.Match in brain_re
         # Match these patterns from stdlib/re.py
@@ -204,7 +214,7 @@ def _builtin_filter_predicate(node, builtin_name) -> bool:
         # ```
         return False
     if isinstance(node.func, nodes.Name):
-        return node.func.name == builtin_name
+        return node.func.name in _BUILTIN_INFERENCE_FUNCS
     if isinstance(node.func, nodes.Attribute):
         return (
             node.func.attrname == "fromkeys"
@@ -214,39 +224,30 @@ def _builtin_filter_predicate(node, builtin_name) -> bool:
     return False
 
 
-def register_builtin_transform(
-    manager: AstroidManager, transform, builtin_name
-) -> None:
-    """Register a new transform function for the given *builtin_name*.
+def _builtin_dispatch_transform(
+    node: nodes.Call, context: InferenceContext | None = None
+) -> Iterator:
+    func = node.func
+    if isinstance(func, nodes.Name):
+        builtin_name = func.name
+    else:
+        builtin_name = "dict.fromkeys"
+    transform = _BUILTIN_INFERENCE_FUNCS[builtin_name]
+    result = transform(node, context=context)
+    if result:
+        if not result.parent:
+            # Let the transformation function determine
+            # the parent for its result. Otherwise,
+            # we set it to be the node we transformed from.
+            result.parent = node
 
-    The transform function must accept two parameters, a node and
-    an optional context.
-    """
-
-    def _transform_wrapper(
-        node: nodes.Call, context: InferenceContext | None = None
-    ) -> Iterator:
-        result = transform(node, context=context)
-        if result:
-            if not result.parent:
-                # Let the transformation function determine
-                # the parent for its result. Otherwise,
-                # we set it to be the node we transformed from.
-                result.parent = node
-
-            if result.lineno is None:
-                result.lineno = node.lineno
-            # Can be a 'Module' see https://github.com/pylint-dev/pylint/issues/4671
-            # We don't have a regression test on this one: tread carefully
-            if hasattr(result, "col_offset") and result.col_offset is None:
-                result.col_offset = node.col_offset
-        return iter([result])
-
-    manager.register_transform(
-        nodes.Call,
-        inference_tip(_transform_wrapper),
-        partial(_builtin_filter_predicate, builtin_name=builtin_name),
-    )
+        if result.lineno is None:
+            result.lineno = node.lineno
+        # Can be a 'Module' see https://github.com/pylint-dev/pylint/issues/4671
+        # We don't have a regression test on this one: be careful
+        if hasattr(result, "col_offset") and result.col_offset is None:
+            result.col_offset = node.col_offset
+    return iter([result])
 
 
 def _container_generic_inference(
@@ -316,6 +317,9 @@ def _container_generic_transform(
             for item in arg.items
         ]
     elif isinstance(arg, nodes.Const) and isinstance(arg.value, (str, bytes)):
+        # Don't expand an oversized string into one Const node per character.
+        if len(arg.value) > _MAX_INFERABLE_STR_LEN:
+            return None
         elts = arg.value
     else:
         return None
@@ -467,6 +471,30 @@ def infer_dict(node: nodes.Call, context: InferenceContext | None = None) -> nod
     return value
 
 
+def _mro_owner(cls: nodes.ClassDef, context: InferenceContext | None) -> nodes.ClassDef:
+    """Return the class whose mro a ``super()`` call with no argument walks.
+
+    ``super()`` with no argument is ``super(__class__, self)``. It starts the
+    lookup after the class the method is written in, but it walks the mro of the
+    object the method was called on, which can be a subclass, or a class that
+    only meets the method's own class in the mro of that subclass (a mixin).
+    ``context.boundnode`` is that object when it is known.
+    """
+    bound = context.boundnode if context is not None else None
+    if isinstance(bound, Instance):
+        bound_cls = bound._proxied
+    elif isinstance(bound, nodes.ClassDef):
+        bound_cls = bound
+    else:
+        return cls
+    try:
+        if cls in bound_cls.mro():
+            return bound_cls
+    except MroError:
+        pass
+    return cls
+
+
 def infer_super(
     node: nodes.Call, context: InferenceContext | None = None
 ) -> objects.Super:
@@ -495,15 +523,21 @@ def infer_super(
         raise UseInferenceDefault
 
     cls = scoped_nodes.get_wrapping_class(scope)
-    assert cls is not None
     if not node.args:
+        if cls is None:
+            # A ``classmethod`` or ``method`` that is not defined inside a
+            # class, e.g. a module level function decorated with
+            # ``@classmethod``: there is nothing for the zero argument
+            # form to refer to.
+            raise UseInferenceDefault
         mro_pointer = cls
+        mro_owner = _mro_owner(cls, context)
         # In we are in a classmethod, the interpreter will fill
         # automatically the class as the second argument, not an instance.
         if scope.type == "classmethod":
-            mro_type = cls
+            mro_type = mro_owner
         else:
-            mro_type = cls.instantiate_class()
+            mro_type = mro_owner.instantiate_class()
     else:
         try:
             mro_pointer = next(node.args[0].infer(context=context))
@@ -758,12 +792,14 @@ def _infer_object__new__decorator_check(node) -> bool:
     return False
 
 
-def infer_issubclass(callnode, context: InferenceContext | None = None):
+def infer_issubclass(
+    callnode: nodes.Call, context: InferenceContext | None = None
+) -> nodes.Const:
     """Infer issubclass() calls.
 
-    :param nodes.Call callnode: an `issubclass` call
-    :param InferenceContext context: the context for the inference
-    :rtype nodes.Const: Boolean Const value of the `issubclass` call
+    :param callnode: an `issubclass` call
+    :param context: the context for the inference
+    :returns: Boolean Const value of the `issubclass` call
     :raises UseInferenceDefault: If the node cannot be inferred
     """
     call = arguments.CallSite.from_call(callnode, context=context)
@@ -808,7 +844,7 @@ def infer_isinstance(
 ) -> nodes.Const:
     """Infer isinstance calls.
 
-    :param nodes.Call callnode: an isinstance call
+    :param callnode: an isinstance call
     :raises UseInferenceDefault: If the node cannot be inferred
     """
     call = arguments.CallSite.from_call(callnode, context=context)
@@ -840,12 +876,12 @@ def infer_isinstance(
     return nodes.Const(isinstance_bool)
 
 
-def infer_len(node, context: InferenceContext | None = None) -> nodes.Const:
+def infer_len(node: nodes.Call, context: InferenceContext | None = None) -> nodes.Const:
     """Infer length calls.
 
-    :param nodes.Call node: len call to infer
-    :param context.InferenceContext: node context
-    :rtype nodes.Const: a Const node with the inferred length, if possible
+    :param node: len call to infer
+    :param context: node context
+    :returns: a Const node with the inferred length, if possible
     """
     call = arguments.CallSite.from_call(node, context=context)
     if call.keyword_arguments:
@@ -863,12 +899,12 @@ def infer_len(node, context: InferenceContext | None = None) -> nodes.Const:
         raise UseInferenceDefault(str(exc)) from exc
 
 
-def infer_str(node, context: InferenceContext | None = None) -> nodes.Const:
+def infer_str(node: nodes.Call, context: InferenceContext | None = None) -> nodes.Const:
     """Infer str() calls.
 
-    :param nodes.Call node: str() call to infer
-    :param context.InferenceContext: node context
-    :rtype nodes.Const:
+    :param node: str() call to infer
+    :param context: node context
+    :returns:
         a Const containing a stringified value of str() call if possible, else an empty string
     """
     call = arguments.CallSite.from_call(node, context=context)
@@ -899,12 +935,12 @@ def infer_str(node, context: InferenceContext | None = None) -> nodes.Const:
     return fallback
 
 
-def infer_int(node, context: InferenceContext | None = None):
+def infer_int(node: nodes.Call, context: InferenceContext | None = None) -> nodes.Const:
     """Infer int() calls.
 
-    :param nodes.Call node: int() call to infer
-    :param context.InferenceContext: node context
-    :rtype nodes.Const: a Const containing the integer value of the int() call
+    :param node: int() call to infer
+    :param context: node context
+    :returns: a Const containing the integer value of the int() call
     """
     call = arguments.CallSite.from_call(node, context=context)
     if call.keyword_arguments:
@@ -931,12 +967,14 @@ def infer_int(node, context: InferenceContext | None = None):
     return nodes.Const(0)
 
 
-def infer_dict_fromkeys(node, context: InferenceContext | None = None):
+def infer_dict_fromkeys(
+    node: nodes.Call, context: InferenceContext | None = None
+) -> nodes.Dict:
     """Infer dict.fromkeys.
 
-    :param nodes.Call node: dict.fromkeys() call to infer
-    :param context.InferenceContext context: node context
-    :rtype nodes.Dict:
+    :param node: dict.fromkeys() call to infer
+    :param context: node context
+    :returns:
         a Dictionary containing the values that astroid was able to infer.
         In case the inference failed for any reason, an empty dictionary
         will be inferred instead.
@@ -996,6 +1034,9 @@ def infer_dict_fromkeys(node, context: InferenceContext | None = None):
     if isinstance(inferred_values, nodes.Const) and isinstance(
         inferred_values.value, (str, bytes)
     ):
+        # Same cap as the container builders above.
+        if len(inferred_values.value) > _MAX_INFERABLE_STR_LEN:
+            return _build_dict_with_elements([])
         # Deduplicate the characters/bytes before building Const nodes so that a
         # compact but large string, e.g. dict.fromkeys("x" * 10**8), doesn't
         # materialize one node per character for what is a single-key dict.
@@ -1091,50 +1132,66 @@ def _infer_str_format_call(
 
     keyword_values: dict[str, str] = {k: v.value for k, v in inferred_keyword.items()}
 
-    import string  # pylint: disable=import-outside-toplevel
-
+    formatter = _get_bounded_formatter()
     try:
-        fields = list(string.Formatter().parse(format_template))
+        fields = list(formatter.parse(format_template))
     except ValueError:
         return iter([util.Uninferable])
     if any(spec and util.format_spec_too_large(spec) for _, _, spec, _ in fields):
         return iter([util.Uninferable])
 
     try:
-        formatted_string = _BoundedFormatter().format(
+        formatted_string = formatter.format(
             format_template, *pos_values, **keyword_values
         )
-    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
         # AttributeError: named field in format string was not found in the arguments
         # IndexError: there are too few arguments to interpolate
         # TypeError: Unsupported format string
         # ValueError: Unknown format code
+        # OverflowError: "c" with an out-of-range code point, e.g. "{:c}".format(-1)
         return iter([util.Uninferable])
 
     return iter([nodes.const_factory(formatted_string)])
 
 
+# Mapping of builtin name → inference function, consumed by the single
+# dispatcher transform registered for ``nodes.Call``. One transform-list entry
+# per builtin would run its own predicate on every Call node; the dispatcher
+# does the ``isinstance``/name lookup once and routes via this dict.
+_BuiltinInferFn = Callable[
+    [nodes.Call, InferenceContext | None], SuccessfulInferenceResult | None
+]
+_BUILTIN_INFERENCE_FUNCS: dict[str, _BuiltinInferFn] = {
+    "bool": infer_bool,
+    "super": infer_super,
+    "callable": infer_callable,
+    "property": infer_property,
+    "getattr": infer_getattr,
+    "hasattr": infer_hasattr,
+    "tuple": infer_tuple,
+    "set": infer_set,
+    "list": infer_list,
+    "dict": infer_dict,
+    "frozenset": infer_frozenset,
+    "type": infer_type,
+    "slice": infer_slice,
+    "isinstance": infer_isinstance,
+    "issubclass": infer_issubclass,
+    "len": infer_len,
+    "str": infer_str,
+    "int": infer_int,
+    "dict.fromkeys": infer_dict_fromkeys,
+}
+
+
 def register(manager: AstroidManager) -> None:
-    # Builtins inference
-    register_builtin_transform(manager, infer_bool, "bool")
-    register_builtin_transform(manager, infer_super, "super")
-    register_builtin_transform(manager, infer_callable, "callable")
-    register_builtin_transform(manager, infer_property, "property")
-    register_builtin_transform(manager, infer_getattr, "getattr")
-    register_builtin_transform(manager, infer_hasattr, "hasattr")
-    register_builtin_transform(manager, infer_tuple, "tuple")
-    register_builtin_transform(manager, infer_set, "set")
-    register_builtin_transform(manager, infer_list, "list")
-    register_builtin_transform(manager, infer_dict, "dict")
-    register_builtin_transform(manager, infer_frozenset, "frozenset")
-    register_builtin_transform(manager, infer_type, "type")
-    register_builtin_transform(manager, infer_slice, "slice")
-    register_builtin_transform(manager, infer_isinstance, "isinstance")
-    register_builtin_transform(manager, infer_issubclass, "issubclass")
-    register_builtin_transform(manager, infer_len, "len")
-    register_builtin_transform(manager, infer_str, "str")
-    register_builtin_transform(manager, infer_int, "int")
-    register_builtin_transform(manager, infer_dict_fromkeys, "dict.fromkeys")
+    # Builtins inference, through a single dispatcher (#1115)
+    manager.register_transform(
+        nodes.Call,
+        inference_tip(_builtin_dispatch_transform),
+        _builtin_dispatch_predicate,
+    )
 
     # Infer object.__new__ calls
     manager.register_transform(

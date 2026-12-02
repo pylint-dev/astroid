@@ -141,8 +141,15 @@ class ObjectModel:
         """Calling cls.__new__(type) on an object returns an instance of 'type'."""
         from astroid import builder  # pylint: disable=import-outside-toplevel
 
+        # ``__new__`` is a static method: the class is passed explicitly and
+        # ``BoundMethod.implicit_parameters()`` is 0 for it, so the first
+        # parameter is the one filled by ``cls`` in ``self.__new__(cls)`` or
+        # ``super().__new__(cls)``. The *args and **kwargs are necessary not
+        # to trigger warnings about extra parameters for ``__new__`` methods
+        # we don't infer correctly (e.g. ``tp_new`` of C types), just like
+        # the ``__init__`` fallback below.
         node: nodes.FunctionDef = builder.extract_node(
-            """def __new__(self, cls): return cls()"""
+            """def __new__(cls, *args, **kwargs): return cls()"""
         )
         # We set the parent as being the ClassDef of 'object' as that
         # triggers correct inference as a call to __new__ in bases.py
@@ -596,7 +603,7 @@ class ClassModel(ObjectModel):
 
     @property
     def attr___bases__(self):
-        obj = node_classes.Tuple()
+        obj = node_classes.Tuple(parent=self._instance)
         context = InferenceContext()
         elts = list(self._instance._inferred_bases(context))
         obj.postinit(elts=elts)
@@ -744,7 +751,13 @@ class ContextManagerModel(ObjectModel):
 class BoundMethodModel(FunctionModel):
     @property
     def attr___func__(self):
-        return self._instance._proxied._proxied
+        # Proxy depth varies: an instance method accessed through an instance
+        # proxies another method proxy, a classmethod on its class or a lambda
+        # class attribute proxies the function directly.
+        proxied = self._instance._proxied
+        while isinstance(proxied, bases.UnboundMethod):
+            proxied = proxied._proxied
+        return proxied
 
     @property
     def attr___self__(self):
@@ -763,6 +776,11 @@ class GeneratorBaseModel(FunctionModel, ContextManagerModel):
                 return meth
 
             setattr(type(self), IMPL_PREFIX + name, property(patched))
+
+    @property
+    def attr___get__(self):
+        # Generators are not descriptors
+        raise AttributeInferenceError(target=self._instance, attribute="__get__")
 
     @property
     def attr___name__(self):
@@ -811,8 +829,12 @@ class InstanceModel(ObjectModel):
 
 class ExceptionInstanceModel(InstanceModel):
     @property
-    def attr_args(self) -> nodes.Tuple:
-        return nodes.Tuple(parent=self._instance)
+    def attr_args(self) -> bases.Instance:
+        # The arguments an exception was created with are not known from the
+        # instance alone, so ``args`` is a tuple of unknown contents rather
+        # than a known empty tuple.
+        builtins_ast_module = AstroidManager().builtins_module
+        return builtins_ast_module["tuple"].instantiate_class()
 
     @property
     def attr___traceback__(self):
@@ -1067,3 +1089,44 @@ class PropertyModel(ObjectModel):
         return self._init_function("getter")
 
     # pylint: enable=import-outside-toplevel
+
+
+class TemplateStrModel(InstanceModel):
+    """Object model for ``string.templatelib.Template`` instances (t-strings).
+
+    The ``strings``, ``values`` and ``interpolations`` members are
+    reconstructed from the originating :class:`TemplateStr` node, mirroring
+    the runtime PEP 750 semantics.
+    """
+
+    @property
+    def attr_strings(self):
+        return self._instance.template_strings()
+
+    @property
+    def attr_values(self):
+        return self._instance.template_values()
+
+    @property
+    def attr_interpolations(self):
+        return self._instance.template_interpolations()
+
+
+class InterpolationModel(InstanceModel):
+    """Object model for ``string.templatelib.Interpolation`` instances."""
+
+    @property
+    def attr_value(self):
+        return self._instance.interpolation_value()
+
+    @property
+    def attr_expression(self):
+        return self._instance.interpolation_expression()
+
+    @property
+    def attr_conversion(self):
+        return self._instance.interpolation_conversion()
+
+    @property
+    def attr_format_spec(self):
+        return self._instance.interpolation_format_spec()

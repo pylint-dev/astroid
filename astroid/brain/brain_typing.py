@@ -126,9 +126,14 @@ def infer_typing_typevar_or_newtype(
 
     typename = node.args[0].as_string().strip("'")
     try:
-        node = extract_node(TYPING_TYPE_TEMPLATE.format(typename))
+        # ``typing`` accepts any string as a name, so don't splice it into the
+        # template: a crafted value such as ``"T(Base): #"`` would break out of
+        # the identifier position and inject bases and a body into the class.
+        # Build the class with a fixed name and assign the real one afterwards.
+        node = extract_node(TYPING_TYPE_TEMPLATE.format("_TypeVar"))
     except AstroidSyntaxError as exc:
         raise InferenceError from exc
+    node.name = typename
     return node.infer(context=context_itton)
 
 
@@ -229,6 +234,12 @@ def infer_typedDict(  # pylint: disable=invalid-name
     class_def.postinit(bases=[extract_node("dict")], body=[], decorators=None)
     func_to_add = _extract_single_node("dict")
     class_def.locals["__call__"] = [func_to_add]
+    # TypedDict subclasses have ``__required_keys__`` and ``__optional_keys__``
+    # class attributes at runtime (e.g. ``MyDict.__required_keys__``), even
+    # though the annotation-only body never declares them.
+    for attr in ("__required_keys__", "__optional_keys__"):
+        func_to_add = _extract_single_node("dict")
+        class_def.locals[attr] = [func_to_add]
     return iter([class_def])
 
 
@@ -318,7 +329,11 @@ def infer_typing_alias(
         class_def.postinit(bases=[res], body=[], decorators=None)
 
     maybe_type_var = node.args[1]
-    if isinstance(maybe_type_var, nodes.Const) and maybe_type_var.value > 0:
+    if (
+        isinstance(maybe_type_var, nodes.Const)
+        and isinstance(maybe_type_var.value, int)
+        and maybe_type_var.value > 0
+    ):
         # If typing alias is subscriptable, add `__class_getitem__` to ClassDef
         func_to_add = _extract_single_node(CLASS_GETITEM_TEMPLATE)
         class_def.locals["__class_getitem__"] = [func_to_add]
@@ -377,6 +392,11 @@ def infer_special_alias(
         res = next(node.args[0].infer(context=ctx))
     except StopIteration as e:
         raise InferenceError(node=node.args[0], context=ctx) from e
+    if not isinstance(res, nodes.ClassDef):
+        # e.g. Uninferable when the inference budget of ``ctx`` is exhausted.
+        # Don't build and pin a class without its base: a later inference
+        # with a fresh context must still get the right one.
+        raise UseInferenceDefault
 
     assign_name = node.parent.targets[0]
     class_def = nodes.ClassDef(
@@ -425,6 +445,7 @@ def infer_typing_cast(
 def _typing_transform():
     code = textwrap.dedent("""
     class Generic:
+        __slots__ = ()
         @classmethod
         def __class_getitem__(cls, item):  return cls
     class ParamSpec:
@@ -457,7 +478,19 @@ def _typing_transform():
         @classmethod
         def __class_getitem__(cls, item):  return cls
     """)
+    code += textwrap.dedent("""
+    class TypeAliasType:
+        def __init__(self, name, value, *, type_params=()):
+            self.__name__ = name
+            self.__value__ = value
+            self.__type_params__ = type_params
+            self.__parameters__ = type_params
+        def __getitem__(self, item): return self
+        def __or__(self, other): return self
+        def __ror__(self, other): return self
+    """)
     if PY314_PLUS:
+        code += "    def evaluate_value(self, format=1): return self.__value__\n"
         code += textwrap.dedent("""
     from annotationlib import ForwardRef
     class Union:

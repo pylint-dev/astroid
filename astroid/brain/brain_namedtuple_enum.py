@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import functools
 import keyword
+import unicodedata
 from collections.abc import Iterator
 from textwrap import dedent
 from typing import Final
@@ -16,6 +17,7 @@ from astroid import arguments, bases, nodes, util
 from astroid.builder import AstroidBuilder, _extract_single_node, extract_node
 from astroid.context import InferenceContext
 from astroid.exceptions import (
+    AstroidError,
     AstroidTypeError,
     AstroidValueError,
     InferenceError,
@@ -36,6 +38,22 @@ TYPING_NAMEDTUPLE_BASENAMES: Final = {
     "typing.NamedTuple",
     "typing_extensions.NamedTuple",
 }
+# The class ``typing.NamedTuple`` infers to, as typeshed declares it. A subclass
+# keeps it among its ancestors, so ``self`` in a method of the subclass finds the
+# namedtuple API and the tuple methods through it. ``__new__`` builds a tuple or
+# dict whose items are unknown, where ``()`` or ``{}`` would be read as empty.
+TYPING_NAMEDTUPLE_CLASS: Final = """
+class NamedTuple(tuple):
+    _field_defaults = dict.__new__(dict)
+    _fields = tuple.__new__(tuple)
+    @classmethod
+    def _make(cls, iterable):
+        return tuple.__new__(cls, iterable)
+    def _asdict(self):
+        return dict.__new__(dict)
+    def _replace(self, **kwargs):
+        return self
+"""
 
 
 def _infer_first(node, context):
@@ -91,7 +109,11 @@ def infer_func_form(
         name, names = _find_func_form_arguments(node, context)
         try:
             attributes: list[str] = names.value.replace(",", " ").split()
-        except AttributeError as exc:
+        except (AttributeError, TypeError) as exc:
+            # ``names`` is not a whitespace-separated string: it is either a
+            # container node, which has no ``value`` (AttributeError), or a
+            # constant of another type such as bytes (TypeError).
+
             # Handle attributes of NamedTuples
             if not enum:
                 attributes = []
@@ -120,7 +142,7 @@ def infer_func_form(
                         attributes = [
                             _infer_first(const.elts[0], context).value
                             for const in names.elts
-                            if isinstance(const, nodes.Tuple)
+                            if const.elts
                         ]
                     else:
                         attributes = [
@@ -142,6 +164,10 @@ def infer_func_form(
         # Enum members must be named by strings; a non-string attribute (e.g.
         # ``Enum("e", (1,))``) means the definition is invalid, so fall back to
         # the default inference instead of crashing.
+        raise UseInferenceDefault
+    if enum and not isinstance(name, str):
+        # Enum class names must be strings; inferring a class with any other
+        # name can make consumers crash when they perform string operations.
         raise UseInferenceDefault
     attributes = [attr for attr in attributes if " " not in attr]
 
@@ -171,13 +197,9 @@ def infer_func_form(
     return class_node, name, attributes
 
 
-def _has_namedtuple_base(node):
-    """Predicate for class inference tip.
-
-    :type node: ClassDef
-    :rtype: bool
-    """
-    return set(node.basenames) & TYPING_NAMEDTUPLE_BASENAMES
+def _has_namedtuple_base(node: nodes.ClassDef) -> bool:
+    """Predicate for class inference tip."""
+    return bool(set(node.basenames) & TYPING_NAMEDTUPLE_BASENAMES)
 
 
 def _looks_like(node, name) -> bool:
@@ -207,14 +229,17 @@ def infer_named_tuple(
     func = util.safe_infer(
         _extract_single_node("import collections; collections.namedtuple")
     )
-    assert isinstance(func, nodes.NodeNG)
-    try:
-        rename_arg_bool_value = next(
-            call_site.infer_argument(func, "rename", context or InferenceContext())
-        ).bool_value()
-        rename = rename_arg_bool_value is True
-    except (InferenceError, StopIteration):
-        rename = False
+    # Without the factory signature ``rename=`` cannot be bound: assume the
+    # default rather than throwing the whole namedtuple away.
+    rename = False
+    if isinstance(func, nodes.NodeNG):
+        try:
+            rename_arg_bool_value = next(
+                call_site.infer_argument(func, "rename", context or InferenceContext())
+            ).bool_value()
+            rename = rename_arg_bool_value is True
+        except (InferenceError, StopIteration):
+            pass
 
     try:
         attributes = _check_namedtuple_attributes(name, attributes, rename)
@@ -222,6 +247,18 @@ def infer_named_tuple(
         raise UseInferenceDefault("TypeError: " + str(exc)) from exc
     except AstroidValueError as exc:
         raise UseInferenceDefault("ValueError: " + str(exc)) from exc
+
+    if tuple(class_node.instance_attrs) != tuple(attributes):
+        # ``infer_func_form`` recorded the field names as written, but ``rename=True``
+        # replaces invalid, keyword or duplicate names with ``_N``, so the instance
+        # would otherwise carry names the namedtuple does not actually have (and lose
+        # the duplicated ones entirely). Rebuild them from the renamed fields.
+        class_node.instance_attrs.clear()
+        for attr in attributes:
+            fake_node = nodes.EmptyNode()
+            fake_node.parent = class_node
+            fake_node.attrname = attr
+            class_node.instance_attrs[attr] = [fake_node]
 
     replace_args = ", ".join(f"{arg}=None" for arg in attributes)
     field_def = (
@@ -252,7 +289,12 @@ class {name}(tuple):
     class_node.locals["_replace"] = fake.body[0].locals["_replace"]
     class_node.locals["_fields"] = fake.body[0].locals["_fields"]
     for attr in attributes:
-        class_node.locals[attr] = fake.body[0].locals[attr]
+        # Python normalises identifiers to NFKC, so a field named "\u00b5" (MICRO SIGN)
+        # is stored by the parser as "\u03bc" (GREEK SMALL LETTER MU). Looking the
+        # attribute up under the name as written raises KeyError on a definition
+        # namedtuple itself accepts, so use the name the parser actually used.
+        normalized = unicodedata.normalize("NFKC", attr)
+        class_node.locals[normalized] = fake.body[0].locals[normalized]
     # we use UseInferenceDefault, we can't be a generator so return an iterator
     return iter([class_node])
 
@@ -390,6 +432,41 @@ INT_FLAG_ADDITION_METHODS = """
 """
 
 
+def _binds_descriptor(stmt: nodes.Import | nodes.ImportFrom, name: str) -> bool:
+    """Return whether ``name``, bound by the import ``stmt``, is a descriptor.
+
+    ``Enum`` keeps a descriptor, such as a function or a class defining
+    ``__get__``, as a plain attribute rather than turning it into a member.
+    """
+    context = InferenceContext()
+    context.lookupname = name
+    inferred = util.safe_infer(stmt, context)
+    if isinstance(inferred, (nodes.FunctionDef, nodes.Lambda)):
+        return True
+    if not isinstance(inferred, nodes.ClassDef):
+        return False
+    return any(
+        method in klass.locals
+        for klass in (inferred, *inferred.ancestors())
+        for method in ("__get__", "__set__", "__delete__")
+    )
+
+
+def _is_enum_nonmember(value: nodes.NodeNG | None) -> bool:
+    """Whether ``value`` is an ``enum.nonmember()`` call, which creates no member."""
+    match value:
+        # Cheap name check first, then confirm with inference.
+        case nodes.Call(
+            func=nodes.Name(name="nonmember") | nodes.Attribute(attrname="nonmember")
+        ):
+            inferred = util.safe_infer(value.func)
+            return (
+                isinstance(inferred, nodes.ClassDef)
+                and inferred.qname() == "enum.nonmember"
+            )
+    return False
+
+
 def infer_enum_class(node: nodes.ClassDef) -> nodes.ClassDef:
     """Specific inference for enums."""
     try:
@@ -405,14 +482,34 @@ def infer_enum_class(node: nodes.ClassDef) -> nodes.ClassDef:
         dunder_members = {}
         target_names = set()
         for local, values in node.locals.items():
-            if (
-                any(not isinstance(value, nodes.AssignName) for value in values)
-                or local == "_ignore_"
-            ):
+            if local == "_ignore_":
                 continue
 
             stmt = values[0].statement()
-            if isinstance(stmt, nodes.Assign):
+            import_stmt = ""
+            if all(
+                isinstance(value, (nodes.Import, nodes.ImportFrom)) for value in values
+            ):
+                # A name bound by an import in the class body is a member,
+                # just like a name bound by an assignment. Its value is
+                # whatever the import binds, so replay the import when
+                # inferring ``value``.
+                if _binds_descriptor(stmt, local):
+                    continue
+                import_stmt = stmt.as_string()
+                targets = [
+                    nodes.AssignName(
+                        local,
+                        lineno=stmt.lineno,
+                        col_offset=stmt.col_offset,
+                        parent=stmt.parent,
+                        end_lineno=stmt.end_lineno,
+                        end_col_offset=stmt.end_col_offset,
+                    )
+                ]
+            elif any(not isinstance(value, nodes.AssignName) for value in values):
+                continue
+            elif isinstance(stmt, nodes.Assign):
                 if isinstance(stmt.targets[0], nodes.Tuple):
                     targets = stmt.targets[0].itered()
                 else:
@@ -422,19 +519,21 @@ def infer_enum_class(node: nodes.ClassDef) -> nodes.ClassDef:
             else:
                 continue
 
+            if not import_stmt and _is_enum_nonmember(stmt.value):
+                continue
+
             inferred_return_value = None
-            if stmt.value is not None:
-                if isinstance(stmt.value, nodes.Const):
-                    if isinstance(stmt.value.value, str):
-                        inferred_return_value = repr(stmt.value.value)
-                    else:
-                        inferred_return_value = stmt.value.value
-                else:
-                    inferred_return_value = stmt.value.as_string()
+            if import_stmt:
+                inferred_return_value = local
+            elif stmt.value is not None:
+                inferred_return_value = stmt.value.as_string()
 
             new_targets = []
             for target in targets:
-                if isinstance(target, nodes.Starred):
+                if not isinstance(target, nodes.AssignName):
+                    # ``Starred`` targets, and attribute/subscript targets from a
+                    # chained assignment such as ``x = a.b = 1``, do not name an
+                    # enum member and have no ``name`` attribute.
                     continue
                 target_names.add(target.name)
                 # Replace all the assignments with our mocked class.
@@ -443,9 +542,11 @@ def infer_enum_class(node: nodes.ClassDef) -> nodes.ClassDef:
                 class {name}({types}):
                     @property
                     def value(self):
+                        {import_stmt}
                         return {return_value}
                     @property
                     def _value_(self):
+                        {import_stmt}
                         return {return_value}
                     @property
                     def name(self):
@@ -457,6 +558,7 @@ def infer_enum_class(node: nodes.ClassDef) -> nodes.ClassDef:
                         name=target.name,
                         types=", ".join(node.basenames),
                         return_value=inferred_return_value,
+                        import_stmt=import_stmt,
                     )
                 )
                 if "IntFlag" in basename:
@@ -473,7 +575,7 @@ def infer_enum_class(node: nodes.ClassDef) -> nodes.ClassDef:
                 for method in node.mymethods():
                     fake.locals[method.name] = [method]
                 new_targets.append(fake.instantiate_class())
-                if stmt.value is None:
+                if not import_stmt and stmt.value is None:
                     continue
                 dunder_members[local] = fake
             node.locals[local] = new_targets
@@ -550,6 +652,7 @@ def infer_typing_namedtuple_class(class_node, context: InferenceContext | None =
         annassign.target.name
         for annassign in class_node.body
         if isinstance(annassign, nodes.AnnAssign)
+        and isinstance(annassign.target, nodes.AssignName)
     ]
     code = dedent("""
     from collections import namedtuple
@@ -566,8 +669,12 @@ def infer_typing_namedtuple_class(class_node, context: InferenceContext | None =
     for body_node in class_node.body:
         if isinstance(body_node, nodes.Assign):
             for target in body_node.targets:
-                attr = target.name
-                generated_class_node.locals[attr] = class_node.locals[attr]
+                # A target is not necessarily a single name: ``cat.color = ...``
+                # and ``basket[0] = ...`` define no class attribute at all, while
+                # ``apple, banana = ...`` defines one per unpacked element.
+                for assign_name in target.nodes_of_class(nodes.AssignName):
+                    attr = assign_name.name
+                    generated_class_node.locals[attr] = class_node.locals[attr]
         elif isinstance(body_node, nodes.ClassDef):
             generated_class_node.locals[body_node.name] = [body_node]
 
@@ -578,13 +685,30 @@ def infer_typing_namedtuple_function(node, context: InferenceContext | None = No
     """
     Starting with python3.9, NamedTuple is a function of the typing module.
     The class NamedTuple is build dynamically through a call to `type` during
-    initialization of the `_NamedTuple` variable.
+    initialization of the `_NamedTuple` variable, which
+    `_typing_namedtuple_transform` replaces with the class typeshed declares.
     """
     klass = extract_node("""
         from typing import _NamedTuple
         _NamedTuple
         """)
     return klass.infer(context)
+
+
+def _typing_namedtuple_transform(node: nodes.Module) -> nodes.Module:
+    """Define ``typing._NamedTuple`` as the class typeshed declares for NamedTuple.
+
+    At runtime it is an empty class, whose metaclass builds a namedtuple from
+    the subclass. Astroid keeps the subclass as written instead, so the class
+    has to provide the namedtuple API and the tuple base for it.
+    """
+    class_node = _extract_single_node(TYPING_NAMEDTUPLE_CLASS)
+    class_node.parent = node
+    node.locals["_NamedTuple"] = [class_node]
+    # The transform visitor stops at a transform that returns None, which would
+    # skip the ones registered after this one, such as the typing module
+    # extender of brain_typing.
+    return node
 
 
 def infer_typing_namedtuple(
@@ -654,7 +778,10 @@ def _get_namedtuple_fields(node: nodes.Call) -> str:
 
 def _is_enum_subclass(cls: nodes.ClassDef) -> bool:
     """Return whether cls is a subclass of an Enum."""
-    return cls.is_subtype_of("enum.Enum")
+    try:
+        return cls.is_subtype_of("enum.Enum")
+    except AstroidError:
+        return False
 
 
 def register(manager: AstroidManager) -> None:
@@ -675,6 +802,11 @@ def register(manager: AstroidManager) -> None:
         inference_tip(infer_typing_namedtuple_function),
         lambda node: node.name == "NamedTuple"
         and getattr(node.root(), "name", None) == "typing",
+    )
+    manager.register_transform(
+        nodes.Module,
+        _typing_namedtuple_transform,
+        lambda node: node.name == "typing",
     )
     manager.register_transform(
         nodes.Call,

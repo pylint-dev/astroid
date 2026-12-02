@@ -5,6 +5,7 @@
 """Unit tests for module modutils (module manipulation utilities)."""
 
 import email
+import importlib.machinery
 import logging
 import os
 import shutil
@@ -20,7 +21,7 @@ from pytest import CaptureFixture, LogCaptureFixture
 
 import astroid
 from astroid import modutils
-from astroid.interpreter._import import spec
+from astroid.interpreter._import import spec, util
 
 from . import resources
 
@@ -298,6 +299,60 @@ class ModPathFromFileTest(unittest.TestCase):
         )
 
 
+def test_modpath_from_file_with_shadowed_namespace_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A namespace package that also exists in site-packages is still resolved.
+
+    Regression test for https://github.com/pylint-dev/pylint/issues/10278
+    """
+    # is_namespace() caches its results per module name, so the name is unique
+    # to this test.
+    namespace = "astroid_shadowed_namespace_10278"
+    project = tmp_path / "project"
+    module = project / namespace / "subpackage" / "module.py"
+    module.parent.mkdir(parents=True)
+    module.touch()
+    # Fake one portion of the namespace in site-packages instead of writing into
+    # the site-packages of the test environment.
+    site_packages = tmp_path / "site-packages"
+    (site_packages / namespace).mkdir(parents=True)
+    monkeypatch.syspath_prepend(str(project))
+    monkeypatch.syspath_prepend(str(site_packages))
+    monkeypatch.setattr(
+        modutils, "EXT_LIB_DIRS", modutils.EXT_LIB_DIRS | {str(site_packages)}
+    )
+
+    # Resolved from the project the package is a namespace package: the portion
+    # that shadows it in site-packages must not disqualify it.
+    assert modutils.modpath_from_file(str(module)) == [
+        namespace,
+        "subpackage",
+        "module",
+    ]
+    # Resolved from site-packages the answer is unchanged.
+    assert not util.is_namespace(namespace, str(site_packages))
+    # No portion of it lives under an unrelated directory.
+    assert not util.is_namespace(namespace, str(project / "elsewhere"))
+
+
+def test_modpath_from_file_with_namespace_package_outside_sys_path(
+    tmp_path: Path,
+) -> None:
+    """A namespace package is resolved from a directory that is not on sys.path."""
+    # is_namespace() caches its results, so the name is unique to this test.
+    namespace = "astroid_namespace_outside_sys_path"
+    module = tmp_path / namespace / "subpackage" / "module.py"
+    module.parent.mkdir(parents=True)
+    module.touch()
+
+    assert modutils.modpath_from_file(str(module), [str(tmp_path)]) == [
+        namespace,
+        "subpackage",
+        "module",
+    ]
+
+
 class LoadModuleFromPathTest(resources.SysPathSetup, unittest.TestCase):
     def test_do_not_load_twice(self) -> None:
         modutils.load_module_from_modpath(["data", "lmfp", "foo"])
@@ -308,7 +363,7 @@ class LoadModuleFromPathTest(resources.SysPathSetup, unittest.TestCase):
 
 
 class FileFromModPathTest(resources.SysPathSetup, unittest.TestCase):
-    """given a mod path (i.e. splited module / package name), return the
+    """given a mod path (i.e. split module / package name), return the
     corresponding file, giving priority to source file over precompiled file
     if it exists"""
 
@@ -375,6 +430,49 @@ class GetSourceFileTest(unittest.TestCase):
                 module,
             )
 
+    def test_compiled_prefers_stub(self) -> None:
+        """A compiled module handed in directly should resolve to its stub
+        rather than being returned as-is.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/3087:
+        a ``.pyc`` (or binary extension) sitting next to a ``.pyi`` must not be
+        returned as source.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            base = os.path.join(directory, "mod")
+            stub = base + ".pyi"
+            with open(stub, "w", encoding="utf-8"):
+                pass
+            compiled_files = [
+                *(
+                    f"{base}.{ext}"
+                    for ext in ("pyc", "pyo", *modutils.PY_COMPILED_EXTS)
+                ),
+                *(base + suffix for suffix in importlib.machinery.EXTENSION_SUFFIXES),
+            ]
+            for compiled in compiled_files:
+                with open(compiled, "wb"):
+                    pass
+                self.assertEqual(
+                    modutils.get_source_file(compiled),
+                    os.path.normpath(stub),
+                )
+                self.assertEqual(
+                    modutils.get_source_file(compiled, prefer_stubs=True),
+                    os.path.normpath(stub),
+                )
+                os.remove(compiled)
+
+    def test_compiled_without_stub_raises(self) -> None:
+        """A compiled module with no source/stub alongside it has no source
+        file and must raise, not return the compiled file itself.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            compiled = os.path.join(directory, "mod.pyc")
+            with open(compiled, "wb"):
+                pass
+            self.assertRaises(modutils.NoSourceFile, modutils.get_source_file, compiled)
+
 
 class IsStdLibModuleTest(resources.SysPathSetup, unittest.TestCase):
     """
@@ -420,6 +518,24 @@ class IsStdLibModuleTest(resources.SysPathSetup, unittest.TestCase):
         assert modutils.is_stdlib_module("termios")
 
 
+class IsStdLibPathTest(unittest.TestCase):
+    """
+    Return true if the file is located in the standard library
+    """
+
+    def test_stdlib(self) -> None:
+        assert modutils.is_stdlib_path(os.__file__)
+
+    def test_ext_lib_dirs(self) -> None:
+        # site-packages can sit below a standard library directory, so an
+        # extension there is not a standard library location.
+        for ext_lib_dir in modutils.EXT_LIB_DIRS:
+            planted = os.path.join(
+                ext_lib_dir, "colorsys" + importlib.machinery.EXTENSION_SUFFIXES[0]
+            )
+            assert not modutils.is_stdlib_path(planted)
+
+
 class ModuleInPathTest(resources.SysPathSetup, unittest.TestCase):
     """
     Return true if the module is imported from the specified path
@@ -449,6 +565,23 @@ class ModuleInPathTest(resources.SysPathSetup, unittest.TestCase):
         datadir = resources.find("")
         assert not modutils.module_in_path("etree", datadir)
         assert not modutils.module_in_path("astroid", datadir)
+
+    def test_sibling_prefix_not_in_path(self) -> None:
+        # A module living in a directory whose name merely shares a prefix with
+        # the allowed path is not "in" that path.
+        with tempfile.TemporaryDirectory() as root:
+            allowed = os.path.join(root, "proj")
+            sibling = os.path.join(root, "proj_extra")
+            os.mkdir(allowed)
+            os.mkdir(sibling)
+            with open(os.path.join(sibling, "sibling_mod.py"), "w", encoding="utf-8"):
+                pass
+            sys.path.insert(0, sibling)
+            try:
+                assert not modutils.module_in_path("sibling_mod", allowed)
+                assert not modutils.module_in_path("sibling_mod", (allowed,))
+            finally:
+                sys.path.remove(sibling)
 
 
 class IsRelativeTest(unittest.TestCase):

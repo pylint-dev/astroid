@@ -36,6 +36,7 @@ from astroid.bases import (
     UnboundMethod,
     UnionType,
     _infer_stmts,
+    _is_property,
 )
 from astroid.builder import AstroidBuilder, _extract_single_node, extract_node, parse
 from astroid.const import IS_PYPY, PY312_PLUS, PY314_PLUS, PY315_PLUS
@@ -47,6 +48,7 @@ from astroid.exceptions import (
     NoDefault,
     NotFoundError,
 )
+from astroid.inference_tip import inference_tip
 from astroid.manager import AstroidManager
 from astroid.objects import ExceptionInstance
 
@@ -682,7 +684,8 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         '''
         func, retval = extract_node(code, __name__)
         self.assertEqual([i.value for i in func.ilookup("something")], [1.0, 1.0j])
-        self.assertEqual([i.value for i in retval.infer()], [1.0, 1.0j])
+        # The float returned early by the isinstance guard.
+        self.assertEqual([i.value for i in retval.infer()], [1.0j])
 
     def test_lookup_cond_branches(self) -> None:
         code = '''
@@ -1067,6 +1070,125 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         self.assertEqual(len(raw), 1)
         self.assertEqual(raw[0].name, "os")
 
+    def test_truncated_inference_is_not_cached(self) -> None:
+        """A result truncated by the inference budget must not be cached.
+
+        Regression test for https://github.com/pylint-dev/pylint/issues/11582.
+        ``NodeNG.infer`` appends an ``Uninferable`` placeholder once the
+        per-inference budget (``InferenceContext.max_inferred``) runs out, and
+        used to cache that truncated tuple in the process-wide inference cache.
+        Because the cache is shared by every module, a later inference of the
+        same node with a fresh budget then wrongly returned ``Uninferable``,
+        which made the outcome depend on the order the files were analysed in.
+        """
+        module = parse(textwrap.dedent("""
+                a = 1 + 1
+                b = a + a
+                """))
+        b_node = module.body[1].value
+
+        # Exhaust the budget before it can resolve ``b`` at all.
+        with patch.object(InferenceContext, "max_inferred", -1):
+            assert list(b_node.infer(InferenceContext())) == [Uninferable]
+
+        # With the normal budget restored, ``b`` must resolve to 4. Before the
+        # fix the truncated ``Uninferable`` was cached above, so this returned
+        # ``Uninferable`` instead.
+        inferred = list(b_node.infer())
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], nodes.Const)
+        assert inferred[0].value == 4
+
+    def test_truncated_inference_is_not_cached_across_warm_up(self) -> None:
+        """Inferring a method first must not poison a later inference.
+
+        Reproduction reported by Mark Mayo on
+        https://github.com/pylint-dev/astroid/issues/3383: inferring a method
+        whose body exhausts the budget pins the truncated ``Uninferable`` for
+        ``self.options`` in the shared inference cache, so inferring that very
+        node afterwards with a fresh budget replayed it instead of resolving
+        it.
+        """
+        # Enough chained comparisons to exhaust the default budget of 100
+        # inferred nodes through a normal inference, no mocking involved.
+        attr_count = 30
+        assignments = "\n".join(
+            f"        self.attr{i} = None" for i in range(attr_count)
+        )
+        checks = " and ".join(f"self.attr{i} is None" for i in range(attr_count))
+        code = (
+            "class Entity:\n"
+            "    def __init__(self):\n"
+            "        self._options = []\n"
+            f"{assignments}\n"
+            "\n"
+            "    @property\n"
+            "    def options(self):\n"
+            "        return self._options\n"
+            "\n"
+            "    def is_default(self):\n"
+            f"        return ({checks} and self.options == [])\n"
+        )
+
+        def infer_options(warm_up: bool) -> list[nodes.NodeNG]:
+            module = parse(code)
+            method = module["Entity"]["is_default"]
+            target = next(
+                node
+                for node in method.nodes_of_class(nodes.Compare)
+                if node.ops[0][0] == "=="
+            ).left
+            if warm_up:
+                list(method.infer_call_result(caller=method))
+            return list(target.infer())
+
+        for label, inferred in (
+            ("cold", infer_options(False)),
+            ("warm", infer_options(True)),
+        ):
+            assert len(inferred) == 1, f"{label} inference: {inferred}"
+            assert isinstance(inferred[0], nodes.List), f"{label} inference: {inferred}"
+
+    def test_truncated_base_inference_does_not_hide_ancestors(self) -> None:
+        """A truncated base class must not wipe out the inherited members.
+
+        Reproducer from https://github.com/pylint-dev/astroid/issues/3464,
+        itself a duplicate of https://github.com/pylint-dev/astroid/issues/3383:
+        when the truncated result is a class base, ``ancestors()`` comes back
+        empty and the inherited ``__class_getitem__`` disappears, which shows
+        up as ``E1136`` on SQLAlchemy ``Mapped`` in
+        https://github.com/pylint-dev/pylint/issues/9549.
+        """
+        module = parse(textwrap.dedent("""
+                class Base:
+                    @classmethod
+                    def __class_getitem__(cls, item):
+                        return cls
+
+                class Child(Base):
+                    pass
+                """))
+        child = module["Child"]
+
+        # ``parse`` already inferred these nodes and filled the process-wide
+        # cache, which would short-circuit the budget check below. Drop it and
+        # restore it afterwards so the rest of the suite is unaffected.
+        cache = InferenceContext().inferred
+        saved = dict(cache)
+        cache.clear()
+        try:
+            exhausted = InferenceContext()
+            exhausted.nodes_inferred = exhausted.max_inferred + 1
+            assert list(child.bases[0].infer(exhausted)) == [Uninferable]
+
+            # The truncated result was not cached, so the base still resolves
+            # for real and the inherited member stays reachable.
+            assert [base.name for base in child.ancestors()] == ["Base", "object"]
+            assert child.getattr("__class_getitem__")
+        finally:
+            cache.clear()
+            cache.update(saved)
+
     def _test_const_inferred(self, node: nodes.AssignName, value: float | str) -> None:
         inferred = list(node.infer())
         self.assertEqual(len(inferred), 1)
@@ -1248,6 +1370,62 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         self.assertEqual(len(inferred[0].elts), 2)
         self.assertEqual(inferred[0].elts[0].value, 1)
         self.assertEqual(inferred[0].elts[1].value, 2)
+
+    def test_binary_op_tuple_add_preserves_ambiguous_element(self) -> None:
+        node = extract_node("""
+        def choose():
+            value = 1
+            if value < 0:
+                value = -value
+            return value
+
+        (0, choose()) + (2,) #@
+        """)
+
+        inferred = next(node.infer())
+
+        self.assertIsInstance(inferred, nodes.Tuple)
+        self.assertEqual(len(inferred.elts), 3)
+        self.assertIsInstance(inferred.elts[1], nodes.Unknown)
+
+    def test_binary_op_sequence_add_preserves_ambiguous_edge_elements(self) -> None:
+        expressions = extract_node("""
+        def choose():
+            value = 1
+            if value < 0:
+                value = -value
+            return value
+
+        (choose(), 1) + (2, choose()) #@
+        [choose(), 1] + [2, choose()] #@
+        """)
+
+        for expression, sequence_type in zip(expressions, (nodes.Tuple, nodes.List)):
+            with self.subTest(sequence_type=sequence_type):
+                inferred = next(expression.infer())
+
+                self.assertIsInstance(inferred, sequence_type)
+                self.assertEqual(len(inferred.elts), 4)
+                self.assertIsInstance(inferred.elts[0], nodes.Unknown)
+                self.assertEqual(inferred.elts[1].value, 1)
+                self.assertEqual(inferred.elts[2].value, 2)
+                self.assertIsInstance(inferred.elts[3], nodes.Unknown)
+
+    def test_binary_op_tuple_add_preserves_uninferable_elements(self) -> None:
+        node = extract_node("""
+        from missing import Unknown
+
+        (Unknown, 1) + (2, Unknown) #@
+        """)
+
+        inferred = next(node.infer())
+
+        self.assertIsInstance(inferred, nodes.Tuple)
+        self.assertEqual(len(inferred.elts), 4)
+        self.assertIsInstance(inferred.elts[0], nodes.Unknown)
+        self.assertEqual(inferred.elts[1].value, 1)
+        self.assertEqual(inferred.elts[2].value, 2)
+        self.assertIsInstance(inferred.elts[3], nodes.Unknown)
 
     def test_binary_op_custom_class(self) -> None:
         code = """
@@ -4025,6 +4203,24 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         inferred = next(node.infer_call_result(caller=node))
         self.assertIsInstance(inferred, nodes.Const)
 
+    def test_infer_call_result_with_metaclass_function_caller(self) -> None:
+        """A function caller's ``args`` is an ``Arguments`` node, not a list.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/3336
+        """
+        # ``FunctionDef.type`` infers the decorator called with its parent
+        # (``outer``) as the caller.
+        method = extract_node("""
+        def outer(meta=type):
+            def with_metaclass(meta, *bases):
+                return meta
+            class A:
+                @with_metaclass
+                def method(self):  #@
+                    pass
+        """)
+        self.assertEqual(method.type, "method")
+
     def test_context_call_for_context_managers(self) -> None:
         ast_nodes = extract_node("""
         class A:
@@ -4232,8 +4428,7 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
             A().foo()  #@
         """)
         inferred = next(node.infer())
-        assert isinstance(inferred, nodes.Const)
-        assert inferred.value is None
+        assert inferred is util.Uninferable
 
     def test_infer_method_overload(self) -> None:
         # https://github.com/PyCQA/astroid/issues/1015
@@ -4348,7 +4543,8 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         # Test that we wrap an AttributeInferenceError
         # and reraise it as a TypeError in Class.getitem
         node = extract_node("""
-        def test(): ...
+        def test():
+            return None
         test()
         """)
         inferred = next(node.infer())
@@ -4386,6 +4582,20 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
             """)
             with self.assertRaises(AstroidTypeError):
                 node.getitem(nodes.Const(0))
+
+    def test_getitem_with_uninferable_class_getitem(self) -> None:
+        """``__class_getitem__`` may resolve to an ``Uninferable`` node or return
+        ``Uninferable``, which is not an iterator.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/3312
+        """
+        node = extract_node("""
+        class C: pass
+        type.__class_getitem__ = min()
+        C[0] #@
+        """)
+        inferred = next(node.infer())
+        self.assertIs(inferred, util.Uninferable)
 
     def test_infer_arg_called_type_is_uninferable(self) -> None:
         node = extract_node("""
@@ -5392,6 +5602,13 @@ def test_fstring_oversized_width_uninferable(code: str) -> None:
     assert list(node.infer()) == [util.Uninferable]
 
 
+@pytest.mark.parametrize("code", ["f'{-1:c}'", "f'{0x110000:c}'", "f'{2**64:c}'"])
+def test_fstring_char_out_of_range_uninferable(code: str) -> None:
+    """Regression test for https://github.com/pylint-dev/astroid/issues/3301."""
+    node = extract_node(code)
+    assert list(node.infer()) == [util.Uninferable]
+
+
 def test_augassign_recursion() -> None:
     """Make sure inference doesn't throw a RecursionError.
 
@@ -5593,6 +5810,108 @@ def test_call_on_instance_with_inherited_dunder_call_method() -> None:
     [val] = node.inferred()
     assert isinstance(val, Instance)
     assert val.name == "Sub"
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["Holder.target(42)", "Holder().target(42)", "Root().holder.target(42)"],
+)
+@pytest.mark.parametrize(
+    "attribute",
+    ["", "target = 99", "@property\n        def target(self):\n            return 99"],
+    ids=["missing", "constant", "property"],
+)
+def test_callable_attribute_result(expression: str, attribute: str) -> None:
+    """Calling an attribute uses the callable's return value, not a namesake."""
+    node = extract_node(f"""
+    class Callable:
+        {attribute}
+        def __call__(self, value):
+            return value
+
+    class Holder:
+        target = Callable()
+
+    class Root:
+        holder = Holder()
+
+    {expression}
+    """)
+    [inferred] = node.inferred()
+    assert isinstance(inferred, nodes.Const)
+    assert inferred.value == 42
+
+
+@pytest.mark.parametrize("attribute", ["__call__", "__new__"])
+def test_callable_special_named_attribute_result(attribute: str) -> None:
+    """An ordinary callable stored under a special name is still called."""
+    node = extract_node(f"""
+    class Callable:
+        def __call__(self, value):
+            return value
+
+    class Holder:
+        {attribute} = Callable()
+
+    Holder.{attribute}(42)
+    """)
+    [inferred] = node.inferred()
+    assert isinstance(inferred, nodes.Const)
+    assert inferred.value == 42
+
+
+def test_callable_attribute_inherited_method_result() -> None:
+    node = extract_node("""
+    class Base:
+        def __call__(self, value):
+            return self.factor * value
+
+    class Callable(Base):
+        factor = 2
+
+    class Holder:
+        target = Callable()
+
+    Holder().target(42)
+    """)
+    [inferred] = node.inferred()
+    assert isinstance(inferred, nodes.Const)
+    assert inferred.value == 84
+
+
+@pytest.mark.parametrize(
+    "call_arguments", ["42", "value=42", "*[42]", "**{'value': 42}"]
+)
+def test_callable_attribute_call_arguments(call_arguments: str) -> None:
+    node = extract_node(f"""
+    class Callable:
+        def __call__(self, value):
+            return value
+    class Holder:
+        target = Callable()
+    Holder.target({call_arguments})
+    """)
+    [inferred] = node.inferred()
+    assert isinstance(inferred, nodes.Const)
+    assert inferred.value == 42
+
+
+def test_callable_instance_preserves_call_context() -> None:
+    node = extract_node("""
+    class Callable:
+        def __call__(self, value):
+            return value
+    Callable()
+    """)
+    [instance] = node.inferred()
+    context = InferenceContext()
+    call_context = CallContext(args=[nodes.Const(42)], callee=instance)
+    context.callcontext = call_context
+    [inferred] = list(instance.infer_call_result(None, context))
+    assert isinstance(inferred, nodes.Const)
+    assert inferred.value == 42
+    assert context.callcontext is call_context
+    assert context.callcontext.callee is instance
 
 
 class TestInferencePropagation:
@@ -5833,6 +6152,14 @@ def test_compare_typeerror() -> None:
     assert inferred[0] is util.Uninferable
 
 
+def test_compare_valueerror() -> None:
+    for code in ('257 in b""', '257 not in b""'):
+        node = extract_node(code)
+        inferred = list(node.infer())
+        assert len(inferred) == 1
+        assert inferred[0] is util.Uninferable
+
+
 def test_compare_multiple_possibilites() -> None:
     code = """
     from unknown import UNKNOWN
@@ -5945,6 +6272,147 @@ def test_attribute_mro_object_inference() -> None:
     """).inferred()
     assert len(inferred) == 1
     assert inferred[0].value == 2
+
+
+def test_class_attribute_assigned_through_the_class() -> None:
+    """Values bound on a class outside its body are inferred along with the others.
+
+    https://github.com/pylint-dev/pylint/issues/3045
+    https://github.com/pylint-dev/pylint/issues/9250
+    """
+    code = """
+    class Registry:
+        entries = None
+        names = None
+
+        @classmethod
+        def get(cls):
+            if cls.entries is None:
+                cls.entries = {}
+            cls.entries  #@
+            return cls.entries
+
+        def __init__(self):
+            klass = self.__class__
+            klass.names = []
+            self.names  #@
+
+    class Child(Registry):
+        pass
+
+    Registry.version = 1
+    Registry.version = "1.0"
+
+    Child.get()  #@
+    Registry.names  #@
+    Registry.version  #@
+    Registry.entries  #@
+    """
+    entries, names, child_entries, class_names, version, class_entries = (
+        [inferred.pytype() for inferred in node.inferred()]
+        for node in extract_node(code)
+    )
+    # The ``is None`` check rules ``None`` out once ``cls.entries`` is assigned.
+    assert entries == child_entries == ["builtins.dict"]
+    assert class_entries == ["builtins.NoneType", "builtins.dict"]
+    assert names == class_names == ["builtins.NoneType", "builtins.list"]
+    assert version == ["builtins.int", "builtins.str"]
+
+
+def test_class_attribute_assigned_through_an_ancestor() -> None:
+    """A value bound on an ancestor does not leak into a class overriding it."""
+    node = extract_node("""
+    class Base:
+        flag = None
+
+        @classmethod
+        def enable(cls):
+            cls.flag = True
+
+    class Child(Base):
+        flag = 0
+
+    Child.flag  #@
+    """)
+    assert [inferred.value for inferred in node.inferred()] == [0]
+
+
+def test_class_attribute_only_assigned_through_an_ancestor() -> None:
+    """A subclass sees all the values its ancestor binds on itself in its methods."""
+    node = extract_node("""
+    class Base:
+        @classmethod
+        def reset(cls):
+            cls.cache = None
+
+        @classmethod
+        def fill(cls):
+            cls.cache = {}
+
+    class Child(Base):
+        pass
+
+    Child.cache  #@
+    """)
+    assert [inferred.pytype() for inferred in node.inferred()] == [
+        "builtins.NoneType",
+        "builtins.dict",
+    ]
+
+
+def test_class_attribute_assigned_through_a_sibling_class() -> None:
+    """A value bound on an ancestor does not leak through a shared scope."""
+    node = extract_node("""
+    class Base:
+        pass
+
+    class Child(Base):
+        pass
+
+    Base.attr = 1
+    Child.attr = "a"
+    Child.attr  #@
+    """)
+    assert [inferred.value for inferred in node.inferred()] == ["a"]
+
+
+def test_class_attribute_assigned_from_another_module() -> None:
+    """A value bound on a class from another module is ignored.
+
+    Otherwise the inferred values would depend on which module was built first.
+    """
+    module = parse(
+        """
+    class Klass:
+        attr = None
+        attr = 0
+    """,
+        module_name="class_attribute_owner",
+    )
+    parse(
+        """
+    import class_attribute_owner
+    class_attribute_owner.Klass.attr = {}
+    """,
+        module_name="class_attribute_patcher",
+    )
+    inferred = module["Klass"].igetattr("attr")
+    assert [value.value for value in inferred] == [None, 0]
+
+
+def test_class_attribute_only_set_by_the_metaclass() -> None:
+    """The values of a metaclass attribute are kept when no class defines it."""
+    node = extract_node("""
+    class Meta(type):
+        attr = 1
+        attr = 2
+
+    class Klass(metaclass=Meta):
+        pass
+
+    Klass.attr  #@
+    """)
+    assert sorted(inferred.value for inferred in node.inferred()) == [1, 2]
 
 
 def test_inferred_sequence_unpacking_works() -> None:
@@ -6193,7 +6661,8 @@ def test_subclass_of_exception(code) -> None:
     inferred = next(extract_node(code).infer())
     assert isinstance(inferred, Instance)
     args = next(inferred.igetattr("args"))
-    assert isinstance(args, nodes.Tuple)
+    assert isinstance(args, Instance)
+    assert args.qname() == "builtins.tuple"
 
 
 def test_ifexp_inference() -> None:
@@ -6462,6 +6931,28 @@ def test_inference_is_limited_to_the_boundnode(code, instance_name) -> None:
     assert inferred.name == instance_name
 
 
+def test_classmethod_returned_tuple_subscript_ignores_unrelated_boundnode() -> None:
+    node = extract_node("""
+    class A:
+        def b(self):
+            return 0
+
+        @classmethod
+        def c(cls):
+            return cls(), 0
+
+    class D:
+        def e(self):
+            self.f = A.c()[0]
+            self.f #@
+    """)
+
+    inferred = next(node.infer())
+
+    assert isinstance(inferred, Instance)
+    assert inferred.name == "A"
+
+
 def test_property_inference() -> None:
     code = """
     class A:
@@ -6556,6 +7047,49 @@ def test_property_callable_inference() -> None:
     inferred = next(property_call.infer())
     assert isinstance(inferred, nodes.Const)
     assert inferred.value == 42
+
+
+def test_class_attribute_bound_to_foreign_lambda_method() -> None:
+    """A class attribute bound to another class' lambda "method" infers to a
+    bound method instead of raising: the method reaching ``_is_property``
+    proxies a ``Lambda`` node, which has no ``decoratornames``.
+    """
+    getattr_call, attribute = extract_node("""
+    class A:
+        f = lambda self: 42
+
+    class B:
+        g = A().f
+
+    getattr(B(), "g") #@
+    B().g #@
+    """)
+    for node in (getattr_call, attribute):
+        inferred = next(node.infer())
+        assert isinstance(inferred, BoundMethod)
+
+
+def test_dunder_bound_to_foreign_lambda_method() -> None:
+    """``bool()`` and ``not`` look up ``__bool__`` through ``_is_property`` too."""
+    bool_call, not_op = extract_node("""
+    class A:
+        f = lambda self: False
+
+    class B:
+        __bool__ = A().f
+
+    bool(B()) #@
+    not B() #@
+    """)
+    assert next(bool_call.infer()).value is False
+    assert next(not_op.infer()).value is True
+
+
+def test_is_property_method_proxying_uninferable() -> None:
+    """An ``UnboundMethod`` can proxy ``Uninferable``, whose
+    ``decoratornames()`` is ``Uninferable`` rather than a set.
+    """
+    assert _is_property(UnboundMethod(Uninferable)) is False
 
 
 def test_property_docstring() -> None:
@@ -7068,6 +7602,23 @@ def test_imported_module_var_inferable3() -> None:
     assert i_w_val.as_string() == "['w', 'v']"
 
 
+def test_inference_tip_shares_one_wrapper() -> None:
+    """Nodes given the same inference tip share one wrapper, not a closure each."""
+    transform = inference_tip(lambda node, context=None: iter([node]))
+    apple, banana = extract_node("""
+    apple  #@
+    banana  #@
+    """)
+    transform(apple)
+    transform(banana)
+    assert apple._explicit_inference is banana._explicit_inference
+    assert apple.inferred() == [apple]
+
+    # An inference function given to the transform replaces the default one.
+    transform(banana, lambda node, context=None: iter([apple]))
+    assert banana.inferred() == [apple]
+
+
 @pytest.mark.skipif(
     IS_PYPY, reason="Test run with coverage on PyPy sometimes raises a RecursionError"
 )
@@ -7220,6 +7771,9 @@ class TestOldStyleStringFormatting:
             """,
             """20 % 0""",
             """("%" + str(20)) % 0""",
+            """"%c" % 0x110000""",
+            """"%c" % -1""",
+            """b"%c" % 256""",
         ],
     )
     def test_old_style_string_formatting_uninferable(self, format_string: str) -> None:
@@ -7234,6 +7788,40 @@ class TestOldStyleStringFormatting:
         inferred = next(node.infer())
         assert isinstance(inferred, nodes.Const)
         assert inferred.value == "My name is Daniel, I'm 12.00"
+
+    @pytest.mark.parametrize(
+        "format_string",
+        [
+            '"%1000000000d" % 1',
+            '"%-1000000000s" % "x"',
+            '"%.1000000000f" % 1.0',
+            '"%*s" % (1000000000, "x")',
+            '"%*s" % (-1000000000, "x")',
+            '"%.*f" % (1000000000, 1.0)',
+            '"%(x)1000000000s" % {"x": "y"}',
+            '"%((x))1000000000s" % {"(x)": "y"}',
+            'b"%1000000000d" % 1',
+            'x = "%1000000000d"\nx %= 1\nx',
+        ],
+    )
+    def test_old_style_string_formatting_oversized(self, format_string: str) -> None:
+        # A tiny literal must not materialize a multi-gigabyte string.
+        node = _extract_single_node(format_string)
+        assert next(node.infer()) is util.Uninferable
+
+    def test_old_style_string_formatting_length_modifier(self) -> None:
+        # h/l/L length modifiers are skipped and do not affect the size cap.
+        node = _extract_single_node('"%ld" % 5')
+        inferred = next(node.infer())
+        assert isinstance(inferred, nodes.Const)
+        assert inferred.value == "5"
+
+    def test_old_style_string_formatting_star_not_width(self) -> None:
+        # Only arguments consumed by a * width/precision count toward the cap.
+        node = _extract_single_node('"%*d %d" % (5, 7, 200000001)')
+        inferred = next(node.infer())
+        assert isinstance(inferred, nodes.Const)
+        assert inferred.value == "    7 200000001"
 
 
 def test_sys_argv_uninferable() -> None:
@@ -7253,6 +7841,60 @@ def test_empty_format_spec() -> None:
     assert isinstance(node, nodes.JoinedStr)
 
     assert list(node.infer()) == [util.Uninferable]
+
+
+@pytest.mark.parametrize(
+    "code, expected",
+    [
+        # The format spec cannot be inferred.
+        ("f'{1:{x}}'", [util.Uninferable]),
+        # One format spec works, the other cannot be inferred.
+        ('f\'{"a":{">3" if c else x}}\'', ["  a", util.Uninferable]),
+        # Both format specs fail: Uninferable is given only once.
+        ('f\'{"a":{"d" if c else x}}\'', [util.Uninferable]),
+    ],
+)
+def test_formatted_value_uninferable_format_spec(
+    code: str, expected: list[str | util.UninferableBase]
+) -> None:
+    node = extract_node(code)
+    assert isinstance(node, nodes.JoinedStr)
+    formatted_value = node.values[0]
+    assert isinstance(formatted_value, nodes.FormattedValue)
+    inferred = [
+        value if value is util.Uninferable else value.value
+        for value in formatted_value.infer()
+    ]
+    assert inferred == expected
+
+
+@pytest.mark.parametrize(
+    "code, expected",
+    [
+        ("f'{\"a\"!r}'", "'a'"),
+        ("f'{\"a\"!s}'", "a"),
+        ("f'{\"é\"!a}'", "'\\xe9'"),
+        ("f'{\"a\"!r:>5}'", "  'a'"),
+        ("f'{1.5!s:.1}'", "1"),
+        ("f'{1.5:.1}'", "2e+00"),
+        # ``=`` uses ``!r`` when there is no conversion and no format spec.
+        ("f'{\"a\"=}'", "\"a\"='a'"),
+        # ``!r`` gives a ``str``, which has no ``x`` format code.
+        ("f'{1!r:{\"x\"}}'", util.Uninferable),
+    ],
+)
+def test_formatted_value_conversion(
+    code: str, expected: str | util.UninferableBase
+) -> None:
+    """The ``!s``, ``!r`` and ``!a`` conversions are applied before the format spec."""
+    node = extract_node(code)
+    inferred = list(node.infer())
+    assert len(inferred) == 1
+    if expected is util.Uninferable:
+        assert inferred[0] is util.Uninferable
+    else:
+        assert isinstance(inferred[0], nodes.Const)
+        assert inferred[0].value == expected
 
 
 @pytest.mark.parametrize(
@@ -7337,6 +7979,35 @@ def test_joined_str_uninferable() -> None:
     assert inferred is util.Uninferable
 
 
+def test_overloaded_dunder_uses_implementation() -> None:
+    """Overload stubs must not shadow the real dunder implementation.
+
+    https://github.com/pylint-dev/astroid/issues/2448
+    """
+    code = """
+    from typing import overload
+
+    class Fraction:
+        @overload
+        def __truediv__(self, other: int) -> list: ...
+        @overload
+        def __truediv__(self, other: str) -> list: ...
+        def __truediv__(self, other):
+            return []
+
+        @overload
+        def __neg__(self) -> list: ...
+        def __neg__(self):
+            return []
+
+    Fraction() / 1  #@
+    -Fraction()  #@
+    """
+    binop, unaryop = extract_node(code)
+    assert isinstance(next(binop.infer()), nodes.List)
+    assert isinstance(next(unaryop.infer()), nodes.List)
+
+
 def test_decimal_inference():
     """
     Test we can infer the Decimal class from both the decimal and _pydecimal modules.
@@ -7351,3 +8022,242 @@ def test_decimal_inference():
     for node in extract_node(code):
         module = node.do_import_module(node.modname)
         module.getattr(node.names[0][0])
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "...",
+        '"""Docstring."""\n        ...',
+        "pass",
+    ],
+)
+def test_placeholder_body_call_result_is_uninferable(body: str) -> None:
+    """A body that only holds a placeholder does not mean the function returns None."""
+    node = extract_node(f"""
+    def apple() -> int:
+        {body}
+    apple()  #@
+    """)
+    assert next(node.infer()) is util.Uninferable
+
+
+def test_ellipsis_property_stub_is_uninferable() -> None:
+    """Regression test for https://github.com/pylint-dev/pylint/issues/8138."""
+    node = extract_node("""
+    from typing import TYPE_CHECKING, Type
+
+    class Banana:
+        pass
+
+    class Basket:
+        if TYPE_CHECKING:
+            @property
+            def banana(self) -> Type[Banana]: ...
+
+    Basket().banana  #@
+    """)
+    assert next(node.infer()) is util.Uninferable
+
+
+def test_ellipsis_with_other_statements_still_returns_none() -> None:
+    node = extract_node("""
+    def apple():
+        ...
+        color = "red"
+    apple()  #@
+    """)
+    inferred = next(node.infer())
+    assert isinstance(inferred, nodes.Const)
+    assert inferred.value is None
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "expected"),
+    [
+        ("[]", "(1, 2)", "[1, 2]"),
+        ("[0]", "(1, 2)", "[0, 1, 2]"),
+        ("[0]", "()", "[0]"),
+        ("[]", "()", "[]"),
+        ("[0]", "[1, 2]", "[0, 1, 2]"),
+        ("(0,)", "(1, 2)", "(0, 1, 2)"),
+    ],
+)
+def test_augassign_list_tuple_concatenation(left, right, expected):
+    node = extract_node(f"values = {left}\nvalues += {right}\nvalues")
+    inferred = list(node.infer())
+    assert len(inferred) == 1
+    assert inferred[0].as_string() == expected
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "[] + (1, 2)",
+        "() + [1, 2]",
+        "values = ()\nvalues += [1, 2]\nvalues",
+        "values = []\nvalues += 1\nvalues",
+    ],
+)
+def test_augassign_list_tuple_invalid_operations(source):
+    assert list(extract_node(source).infer()) == [util.Uninferable]
+
+
+def test_augassign_list_tuple_preserves_ambiguous_elements():
+    node = extract_node("""
+        def choice(flag):
+            if flag:
+                return 1
+            return 2
+        values = [0]
+        values += (choice(True), 3)
+        values
+    """)
+    inferred = next(node.infer())
+    assert isinstance(inferred, nodes.List)
+    assert len(inferred.elts) == 3
+    assert inferred.elts[0].value == 0
+    assert list(inferred.elts[1].infer()) == [util.Uninferable]
+    assert inferred.elts[2].value == 3
+
+
+def test_augassign_list_tuple_does_not_mutate_initial_value():
+    module = parse("values = [0]\nvalues += (1, 1)\nvalues")
+    inferred = next(module.body[-1].value.infer())
+    assert inferred.as_string() == "[0, 1, 1]"
+    assert module.body[0].value.as_string() == "[0]"
+
+
+def test_bool_call_in_or_does_not_recurse() -> None:
+    """Regression test for https://github.com/pylint-dev/astroid/issues/878.
+
+    Inferring ``v = bool() or 1`` used to bounce between
+    ``_infer_method_result_truth`` and ``bool_value`` until ``RecursionError``.
+    Run under a tight recursion limit to guard against regression.
+    """
+    original_limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(1000)
+    try:
+        node = extract_node("v = bool() or 1  #@").value
+        inferred = list(node.infer())
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], nodes.Const)
+        assert inferred[0].value == 1
+    finally:
+        sys.setrecursionlimit(original_limit)
+
+
+def test_tuple_unpack_from_dict_return_not_str() -> None:
+    """Regression test for https://github.com/pylint-dev/astroid/issues/1006.
+
+    astroid 2.5.7 mis-inferred the second element of
+    ``_, mylist = self.check(self.load())`` as a ``str`` (a dict key type
+    leaking through the tuple unpack), triggering a false ``E1101`` on
+    ``mylist.append(...)``. Current behavior infers ``Uninferable``, which is
+    enough to avoid the false positive.
+    """
+    code = textwrap.dedent("""
+        def S_OK(value=None):
+            return {'OK': True, 'Value': value}
+
+
+        class FooBar:
+            def __init__(self):
+                self.__initStatus = S_OK()
+
+            def check(self, result):
+                return result["Value"]
+
+            def load(self):
+                if not self.__initStatus['OK']:
+                    return self.__initStatus
+                return S_OK((None, ["Hello"]))
+
+            def connect(self):
+                _, mylist = self.check(self.load())
+                mylist  #@
+    """)
+    node = extract_node(code)
+    for item in node.inferred():
+        if isinstance(item, nodes.Const):
+            assert not isinstance(item.value, str), (
+                "mylist must not be inferred as a str — that was the historical "
+                "false-positive trigger for E1101."
+            )
+        if isinstance(item, Instance):
+            assert (
+                item.pytype() != "builtins.str"
+            ), "mylist must not be inferred as a str instance."
+
+
+def test_re_compile_not_inferred_as_str() -> None:
+    """Regression test for https://github.com/pylint-dev/astroid/issues/520.
+
+    ``re.compile(r"f")`` used to infer to ``[Uninferable, Const.str]``, and the
+    spurious ``str`` member triggered a ``no-member`` false positive on
+    subsequent ``.match()`` calls. The current behavior is ``[Uninferable]``;
+    in particular, no inferred value may be a string.
+    """
+    node = extract_node("""
+        import re
+        _ENCODING_RGX = re.compile(r"f")
+        _ENCODING_RGX  #@
+    """)
+    for value in node.inferred():
+        if isinstance(value, nodes.Const):
+            assert not isinstance(value.value, str)
+        if isinstance(value, Instance):
+            assert value.pytype() != "builtins.str"
+
+
+def test_dict_returning_method_through_inheritance() -> None:
+    """Regression test for https://github.com/pylint-dev/astroid/issues/1017.
+
+    A method that returns a dict literal, called on an instance of a class
+    that inherits from a base whose same-named method returns ``None``, used
+    to infer as the base class's instance (the schema object). The override
+    must win, so the call result is a ``Dict``.
+    """
+    node = extract_node("""
+        class SchemaNode:
+            def deserialize(self, value): pass
+
+
+        class ExtendedSchemaNode(SchemaNode):
+            pass
+
+
+        class GetJobsQueries(ExtendedSchemaNode):
+            def deserialize(self, value):
+                return {"detail": True}
+
+
+        obj = GetJobsQueries()
+        filters = obj.deserialize({"data": 1})
+        filters  #@
+    """)
+    inferred = node.inferred()
+    assert any(isinstance(item, nodes.Dict) for item in inferred)
+
+
+def test_redefined_method_uses_last_definition() -> None:
+    """Regression test for https://github.com/pylint-dev/astroid/issues/1683.
+
+    When a method is redefined in the same class body, calling it on an
+    instance must infer to the *last* definition. The bug caused inference to
+    pick the first (no-return) definition, triggering false
+    ``assignment-from-no-return`` in pylint.
+    """
+    node = extract_node("""
+        class Test:
+            def test(self):
+                pass
+
+            def test(self):
+                return True
+
+        Test().test()  #@
+    """)
+    inferred = next(node.infer())
+    assert isinstance(inferred, nodes.Const)
+    assert inferred.value is True

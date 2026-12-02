@@ -10,12 +10,11 @@ import abc
 import ast
 import itertools
 import operator
-import sys
 import typing
 import warnings
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from functools import cached_property
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Union
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, Union
 
 from astroid import decorators, protocols, util
 from astroid.bases import Instance, _infer_stmts
@@ -46,11 +45,6 @@ from astroid.typing import (
     InferenceResult,
     SuccessfulInferenceResult,
 )
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
 
 if TYPE_CHECKING:
     from astroid import nodes
@@ -313,11 +307,10 @@ class BaseContainer(_base_nodes.ParentAssignNode, Instance, metaclass=abc.ABCMet
         node.elts = [const_factory(e) if _is_const(e) else e for e in elts]
         return node
 
-    def itered(self):
+    def itered(self) -> list[SuccessfulInferenceResult]:
         """An iterator over the elements this node contains.
 
         :returns: The contents of this node.
-        :rtype: iterable(NodeNG)
         """
         return self.elts
 
@@ -404,9 +397,9 @@ class AssignName(
     >>> import astroid
     >>> node = astroid.extract_node('variable = range(10)')
     >>> node
-    <Assign l.1 at 0x7effe1db8550>
+    <Assign l.1 at 0x...>
     >>> list(node.get_children())
-    [<AssignName.variable l.1 at 0x7effe1db8748>, <Call l.1 at 0x7effe1db8630>]
+    [<AssignName.variable l.1 at 0x...>, <Call l.1 at 0x...>]
     >>> list(node.get_children())[0].as_string()
     'variable'
     """
@@ -493,7 +486,7 @@ class DelName(
     >>> import astroid
     >>> node = astroid.extract_node("del variable #@")
     >>> list(node.get_children())
-    [<DelName.variable l.1 at 0x7effe1da4d30>]
+    [<DelName.variable l.1 at 0x...>]
     >>> list(node.get_children())[0].as_string()
     'variable'
     """
@@ -531,9 +524,9 @@ class Name(_base_nodes.LookupMixIn, _base_nodes.NoChildrenNode):
     >>> import astroid
     >>> node = astroid.extract_node('range(10)')
     >>> node
-    <Call l.1 at 0x7effe1db8710>
+    <Call l.1 at 0x...>
     >>> list(node.get_children())
-    [<Name.range l.1 at 0x7effe1db86a0>, <Const.int l.1 at 0x7effe1db8518>]
+    [<Name.range l.1 at 0x...>, <Const.int l.1 at 0x...>]
     >>> list(node.get_children())[0].as_string()
     'range'
     """
@@ -609,20 +602,19 @@ class Arguments(
     >>> import astroid
     >>> node = astroid.extract_node('def foo(bar): pass')
     >>> node
-    <FunctionDef.foo l.1 at 0x7effe1db8198>
+    <FunctionDef.foo l.1 at 0x...>
     >>> node.args
-    <Arguments l.1 at 0x7effe1db82e8>
+    <Arguments l.1 at 0x...>
     """
 
-    # Python 3.4+ uses a different approach regarding annotations,
-    # each argument is a new class, _ast.arg, which exposes an
-    # 'annotation' attribute. In astroid though, arguments are exposed
-    # as is in the Arguments node and the only way to expose annotations
-    # is by using something similar with Python 3.3:
-    #  - we expose 'varargannotation' and 'kwargannotation' of annotations
-    #    of varargs and kwargs.
-    #  - we expose 'annotation', a list with annotations for
-    #    for each normal argument. If an argument doesn't have an
+    # In the ast module, each argument is a new class, _ast.arg, which
+    # exposes an 'annotation' attribute. In astroid though, arguments are
+    # exposed as is in the Arguments node, so annotations are exposed
+    # separately:
+    #  - we expose 'varargannotation' and 'kwargannotation' for the
+    #    annotations of varargs and kwargs.
+    #  - we expose 'annotations', a list with annotations for
+    #    each normal argument. If an argument doesn't have an
     #    annotation, its value will be None.
     _astroid_fields = (
         "args",
@@ -792,11 +784,12 @@ class Arguments(
     @cached_property
     def arguments(self):
         """Get all the arguments for this node. This includes:
+
         * Positional only arguments
         * Positional arguments
         * Keyword arguments
-        * Variable arguments (.e.g *args)
-        * Variable keyword arguments (e.g **kwargs)
+        * Variable arguments (e.g. ``*args``)
+        * Variable keyword arguments (e.g. ``**kwargs``)
         """
         retval = list(itertools.chain((self.posonlyargs or ()), (self.args or ())))
         if self.vararg_node:
@@ -811,7 +804,6 @@ class Arguments(
         """Get the arguments formatted as string.
 
         :returns: The formatted arguments.
-        :rtype: str
         """
         result = []
         positional_only_defaults = []
@@ -926,38 +918,35 @@ class Arguments(
 
         return pos_only, kw_only
 
-    def default_value(self, argname):
+    def default_value(self, argname: str) -> NodeNG:
         """Get the default value for an argument.
 
         :param argname: The name of the argument to get the default value for.
-        :type argname: str
 
         :raises NoDefault: If there is no default value defined for the
             given argument.
         """
-        args = [
-            arg for arg in self.arguments if arg.name not in [self.vararg, self.kwarg]
-        ]
-
         index = _find_arg(argname, self.kwonlyargs)[0]
         if (index is not None) and (len(self.kw_defaults) > index):
-            if self.kw_defaults[index] is not None:
-                return self.kw_defaults[index]
+            kw_default = self.kw_defaults[index]
+            if kw_default is not None:
+                return kw_default
             raise NoDefault(func=self.parent, name=argname)
 
-        index = _find_arg(argname, args)[0]
+        positional = [*(self.posonlyargs or ()), *(self.args or ())]
+        index = _find_arg(argname, positional)[0]
         if index is not None:
-            idx = index - (len(args) - len(self.defaults) - len(self.kw_defaults))
+            # ``defaults`` covers the last positional arguments.
+            idx = index - (len(positional) - len(self.defaults))
             if idx >= 0:
                 return self.defaults[idx]
 
         raise NoDefault(func=self.parent, name=argname)
 
-    def is_argument(self, name) -> bool:
+    def is_argument(self, name: str) -> bool:
         """Check if the given name is defined in the arguments.
 
         :param name: The name to check for.
-        :type name: str
 
         :returns: Whether the given name is defined in the arguments,
         """
@@ -967,14 +956,12 @@ class Arguments(
             return True
         return self.find_argname(name)[1] is not None
 
-    def find_argname(self, argname):
+    def find_argname(self, argname: str) -> tuple[int | None, AssignName | None]:
         """Get the index and :class:`AssignName` node for given name.
 
         :param argname: The name of the argument to search for.
-        :type argname: str
 
         :returns: The index and node for the argument.
-        :rtype: tuple(str or None, AssignName or None)
         """
         if self.arguments:
             index, argument = _find_arg(argname, self.arguments)
@@ -1126,9 +1113,9 @@ class AssignAttr(_base_nodes.LookupMixIn, _base_nodes.ParentAssignNode):
     >>> import astroid
     >>> node = astroid.extract_node('self.attribute = range(10)')
     >>> node
-    <Assign l.1 at 0x7effe1d521d0>
+    <Assign l.1 at 0x...>
     >>> list(node.get_children())
-    [<AssignAttr.attribute l.1 at 0x7effe1d52320>, <Call l.1 at 0x7effe1d522e8>]
+    [<AssignAttr.attribute l.1 at 0x...>, <Call l.1 at 0x...>]
     >>> list(node.get_children())[0].as_string()
     'self.attribute'
     """
@@ -1200,7 +1187,7 @@ class Assert(_base_nodes.Statement):
     >>> import astroid
     >>> node = astroid.extract_node('assert len(things) == 10, "Not enough things"')
     >>> node
-    <Assert l.1 at 0x7effe1d527b8>
+    <Assert l.1 at 0x...>
     """
 
     _astroid_fields = ("test", "fail")
@@ -1226,12 +1213,12 @@ class Assign(_base_nodes.AssignTypeNode, _base_nodes.Statement):
     """Class representing an :class:`ast.Assign` node.
 
     An :class:`Assign` is a statement where something is explicitly
-    asssigned to.
+    assigned to.
 
     >>> import astroid
     >>> node = astroid.extract_node('variable = range(10)')
     >>> node
-    <Assign l.1 at 0x7effe1db8550>
+    <Assign l.1 at 0x...>
     """
 
     targets: list[NodeNG]
@@ -1266,9 +1253,9 @@ class Assign(_base_nodes.AssignTypeNode, _base_nodes.Statement):
 
         yield self.value
 
-    @cached_property
-    def _assign_nodes_in_scope(self) -> list[nodes.Assign]:
-        return [self, *self.value._assign_nodes_in_scope]
+    def _get_assign_nodes(self) -> Iterator[nodes.Assign]:
+        yield self
+        yield from self.value._get_assign_nodes()
 
     def _get_yield_nodes_skip_functions(self):
         yield from self.value._get_yield_nodes_skip_functions()
@@ -1285,7 +1272,7 @@ class AnnAssign(_base_nodes.AssignTypeNode, _base_nodes.Statement):
     >>> import astroid
     >>> node = astroid.extract_node('variable: List[int] = range(10)')
     >>> node
-    <AnnAssign l.1 at 0x7effe1d4c630>
+    <AnnAssign l.1 at 0x...>
     """
 
     _astroid_fields = ("target", "annotation", "value")
@@ -1338,7 +1325,7 @@ class AugAssign(
     >>> import astroid
     >>> node = astroid.extract_node('variable += 1')
     >>> node
-    <AugAssign l.1 at 0x7effe1db4d68>
+    <AugAssign l.1 at 0x...>
     """
 
     _astroid_fields = ("target", "value")
@@ -1388,7 +1375,7 @@ class AugAssign(
     ) -> list[util.BadBinaryOperationMessage]:
         """Get a list of type errors which can occur during inference.
 
-        Each TypeError is represented by a :class:`BadBinaryOperationMessage` ,
+        Each TypeError is represented by a :class:`~astroid.util.BadBinaryOperationMessage`,
         which holds the original exception.
 
         If any inferred result is uninferable, an empty list is returned.
@@ -1464,7 +1451,7 @@ class BinOp(_base_nodes.OperatorNode):
     >>> import astroid
     >>> node = astroid.extract_node('a + b')
     >>> node
-    <BinOp l.1 at 0x7f23b2e8cfd0>
+    <BinOp l.1 at 0x...>
     """
 
     _astroid_fields = ("left", "right")
@@ -1506,7 +1493,7 @@ class BinOp(_base_nodes.OperatorNode):
     ) -> list[util.BadBinaryOperationMessage]:
         """Get a list of type errors which can occur during inference.
 
-        Each TypeError is represented by a :class:`BadBinaryOperationMessage`,
+        Each TypeError is represented by a :class:`~astroid.util.BadBinaryOperationMessage`,
         which holds the original exception.
 
         If any inferred result is uninferable, an empty list is returned.
@@ -1579,7 +1566,7 @@ class BoolOp(NodeNG):
     >>> import astroid
     >>> node = astroid.extract_node('a and b')
     >>> node
-    <BinOp l.1 at 0x7f23b2e71c50>
+    <BoolOp l.1 at 0x...>
     """
 
     _astroid_fields = ("values",)
@@ -1699,7 +1686,7 @@ class Break(_base_nodes.NoChildrenNode, _base_nodes.Statement):
     >>> import astroid
     >>> node = astroid.extract_node('break')
     >>> node
-    <Break l.1 at 0x7f23b2e9e5c0>
+    <Break l.1 at 0x...>
     """
 
 
@@ -1711,7 +1698,7 @@ class Call(NodeNG):
     >>> import astroid
     >>> node = astroid.extract_node('function()')
     >>> node
-    <Call l.1 at 0x7f23b2e71eb8>
+    <Call l.1 at 0x...>
     """
 
     _astroid_fields = ("func", "args", "keywords")
@@ -1816,9 +1803,9 @@ class Compare(NodeNG):
     >>> import astroid
     >>> node = astroid.extract_node('a <= b <= c')
     >>> node
-    <Compare l.1 at 0x7f23b2e9e6d8>
+    <Compare l.1 at 0x...>
     >>> node.ops
-    [('<=', <Name.b l.1 at 0x7f23b2e9e2b0>), ('<=', <Name.c l.1 at 0x7f23b2e9e390>)]
+    [('<=', <Name.b l.1 at 0x...>), ('<=', <Name.c l.1 at 0x...>)]
     """
 
     _astroid_fields = ("left", "ops")
@@ -1833,24 +1820,22 @@ class Compare(NodeNG):
         self.left = left
         self.ops = ops
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         """Get the child nodes below this node.
 
         Overridden to handle the tuple fields and skip returning the operator
         strings.
 
         :returns: The children.
-        :rtype: iterable(NodeNG)
         """
         yield self.left
         for _, comparator in self.ops:
             yield comparator  # we don't want the 'op'
 
-    def last_child(self):
+    def last_child(self) -> NodeNG:
         """An optimized version of list(get_children())[-1]
 
         :returns: The last child.
-        :rtype: NodeNG
         """
         # XXX maybe if self.ops:
         return self.ops[-1][1]
@@ -1902,6 +1887,8 @@ class Compare(NodeNG):
                 expr = op_func(left, right)
             except TypeError as exc:
                 raise AstroidTypeError from exc
+            except ValueError as exc:
+                raise AstroidValueError from exc
 
             if retval is None:
                 retval = expr
@@ -1923,11 +1910,11 @@ class Compare(NodeNG):
         lhs = list(left_node.infer(context=context))
         # should we break early if first element is uninferable?
         for op, right_node in ops:
-            # eagerly evaluate rhs so that values can be re-used as lhs
+            # eagerly evaluate rhs so that values can be reused as lhs
             rhs = list(right_node.infer(context=context))
             try:
                 retval = self._do_compare(lhs, op, rhs)
-            except AstroidTypeError:
+            except (AstroidTypeError, AstroidValueError):
                 retval = util.Uninferable
                 break
             if retval is not True:
@@ -1948,7 +1935,7 @@ class Comprehension(NodeNG):
     >>> import astroid
     >>> node = astroid.extract_node('[x for x in some_values]')
     >>> list(node.get_children())
-    [<Name.x l.1 at 0x7f23b2e352b0>, <Comprehension l.1 at 0x7f23b2e35320>]
+    [<Name.x l.1 at 0x...>, <Comprehension l.1 at 0x...>]
     >>> list(node.get_children())[1].as_string()
     'for x in some_values'
     """
@@ -1988,11 +1975,10 @@ class Comprehension(NodeNG):
     See astroid/protocols.py for actual implementation.
     """
 
-    def assign_type(self):
+    def assign_type(self) -> Self:
         """The type of assignment that this node performs.
 
         :returns: The assignment type.
-        :rtype: NodeNG
         """
         return self
 
@@ -2025,13 +2011,13 @@ class Const(_base_nodes.NoChildrenNode, Instance):
     >>> import astroid
     >>> node = astroid.extract_node('(5, "This is a string.", True, None, b"bytes")')
     >>> node
-    <Tuple.tuple l.1 at 0x7f23b2e358d0>
+    <Tuple.tuple l.1 at 0x...>
     >>> list(node.get_children())
-    [<Const.int l.1 at 0x7f23b2e35940>,
-    <Const.str l.1 at 0x7f23b2e35978>,
-    <Const.bool l.1 at 0x7f23b2e359b0>,
-    <Const.NoneType l.1 at 0x7f23b2e359e8>,
-    <Const.bytes l.1 at 0x7f23b2e35a20>]
+    [<Const.int l.1 at 0x...>,
+    <Const.str l.1 at 0x...>,
+    <Const.bool l.1 at 0x...>,
+    <Const.NoneType l.1 at 0x...>,
+    <Const.bytes l.1 at 0x...>]
     """
 
     _other_fields = ("value", "kind")
@@ -2057,7 +2043,7 @@ class Const(_base_nodes.NoChildrenNode, Instance):
 
         :param parent: The parent node in the syntax tree.
 
-        :param kind: The string prefix. "u" for u-prefixed strings and ``None`` otherwise. Python 3.8+ only.
+        :param kind: The string prefix. "u" for u-prefixed strings and ``None`` otherwise.
 
         :param end_lineno: The last line this node appears on in the source code.
 
@@ -2077,7 +2063,7 @@ class Const(_base_nodes.NoChildrenNode, Instance):
         """The value that the constant represents."""
 
         self.kind: str | None = kind  # can be None
-        """"The string prefix. "u" for u-prefixed strings and ``None`` otherwise. Python 3.8+ only."""
+        """"The string prefix. "u" for u-prefixed strings and ``None`` otherwise."""
 
         super().__init__(
             lineno=lineno,
@@ -2103,11 +2089,12 @@ class Const(_base_nodes.NoChildrenNode, Instance):
             raise AttributeError
         return super().__getattr__(name)
 
-    def getitem(self, index, context: InferenceContext | None = None):
+    def getitem(
+        self, index: SuccessfulInferenceResult, context: InferenceContext | None = None
+    ) -> Const:
         """Get an item from this node if subscriptable.
 
         :param index: The node to use as a subscript index.
-        :type index: Const or Slice
 
         :raises AstroidTypeError: When the given index cannot be used as a
             subscript index, or if this node is not subscriptable.
@@ -2155,11 +2142,10 @@ class Const(_base_nodes.NoChildrenNode, Instance):
         """
         return False
 
-    def itered(self):
+    def itered(self) -> list[ConstFactoryResult]:
         """An iterator over the elements this node contains.
 
         :returns: The contents of this node.
-        :rtype: iterable(Const)
 
         :raises TypeError: If this node does not represent something that is iterable.
         """
@@ -2174,11 +2160,12 @@ class Const(_base_nodes.NoChildrenNode, Instance):
         """
         return self._proxied.qname()
 
-    def bool_value(self, context: InferenceContext | None = None):
+    def bool_value(
+        self, context: InferenceContext | None = None
+    ) -> bool | util.UninferableBase:
         """Determine the boolean value of this node.
 
         :returns: The boolean value of this node.
-        :rtype: bool or Uninferable
         """
         # bool(NotImplemented) is deprecated; it raises TypeError starting from Python 3.14
         # and returns True for versions under 3.14
@@ -2196,7 +2183,7 @@ class Continue(_base_nodes.NoChildrenNode, _base_nodes.Statement):
     >>> import astroid
     >>> node = astroid.extract_node('continue')
     >>> node
-    <Continue l.1 at 0x7f23b2e35588>
+    <Continue l.1 at 0x...>
     """
 
 
@@ -2208,14 +2195,14 @@ class Decorators(NodeNG):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    @property
-    def my_property(self):
-        return 3
-    ''')
+    ... @property
+    ... def my_property(self):
+    ...     return 3
+    ... ''')
     >>> node
-    <FunctionDef.my_property l.2 at 0x7f23b2e35d30>
+    <FunctionDef.my_property l.3 at 0x...>
     >>> list(node.get_children())[0]
-    <Decorators l.1 at 0x7f23b2e35d68>
+    <Decorators l.2 at 0x...>
     """
 
     _astroid_fields = ("nodes",)
@@ -2258,9 +2245,9 @@ class DelAttr(_base_nodes.ParentAssignNode):
     >>> import astroid
     >>> node = astroid.extract_node('del self.attr')
     >>> node
-    <Delete l.1 at 0x7f23b2e35f60>
+    <Delete l.1 at 0x...>
     >>> list(node.get_children())[0]
-    <DelAttr.attr l.1 at 0x7f23b2e411d0>
+    <DelAttr.attr l.1 at 0x...>
     """
 
     _astroid_fields = ("expr",)
@@ -2305,7 +2292,7 @@ class Delete(_base_nodes.AssignTypeNode, _base_nodes.Statement):
     >>> import astroid
     >>> node = astroid.extract_node('del self.attr')
     >>> node
-    <Delete l.1 at 0x7f23b2e35f60>
+    <Delete l.1 at 0x...>
     """
 
     _astroid_fields = ("targets",)
@@ -2345,7 +2332,7 @@ class Dict(NodeNG, Instance):
     >>> import astroid
     >>> node = astroid.extract_node('{1: "1"}')
     >>> node
-    <Dict.dict l.1 at 0x7f23b2e35cc0>
+    <Dict.dict l.1 at 0x...>
     """
 
     _astroid_fields = ("items",)
@@ -2386,34 +2373,31 @@ class Dict(NodeNG, Instance):
         """
         return "builtins.dict"
 
-    def get_children(self):
+    def get_children(self) -> Iterator[InferenceResult]:
         """Get the key and value nodes below this node.
 
         Children are returned in the order that they are defined in the source
         code, key first then the value.
 
         :returns: The children.
-        :rtype: iterable(NodeNG)
         """
         for key, value in self.items:
             yield key
             yield value
 
-    def last_child(self):
+    def last_child(self) -> InferenceResult | None:
         """An optimized version of list(get_children())[-1]
 
         :returns: The last child, or None if no children exist.
-        :rtype: NodeNG or None
         """
         if self.items:
             return self.items[-1][1]
         return None
 
-    def itered(self):
+    def itered(self) -> list[InferenceResult]:
         """An iterator over the keys this node contains.
 
         :returns: The keys of this node.
-        :rtype: iterable(NodeNG)
         """
         return [key for (key, _) in self.items]
 
@@ -2450,11 +2434,10 @@ class Dict(NodeNG, Instance):
 
         raise AstroidIndexError(index)
 
-    def bool_value(self, context: InferenceContext | None = None):
+    def bool_value(self, context: InferenceContext | None = None) -> bool:
         """Determine the boolean value of this node.
 
         :returns: The boolean value of this node.
-        :rtype: bool
         """
         return bool(self.items)
 
@@ -2532,9 +2515,9 @@ class Expr(_base_nodes.Statement):
     >>> import astroid
     >>> node = astroid.extract_node('method()')
     >>> node
-    <Call l.1 at 0x7f23b2e352b0>
+    <Call l.1 at 0x...>
     >>> node.parent
-    <Expr l.1 at 0x7f23b2e35278>
+    <Expr l.1 at 0x...>
     """
 
     _astroid_fields = ("value",)
@@ -2558,7 +2541,7 @@ class Expr(_base_nodes.Statement):
 
 
 class EmptyNode(_base_nodes.NoChildrenNode):
-    """Holds an arbitrary object in the :attr:`LocalsDictNodeNG.locals`."""
+    """Holds an arbitrary object in the :attr:`~astroid.nodes.LocalsDictNodeNG.locals`."""
 
     object = None
 
@@ -2607,15 +2590,15 @@ class ExceptHandler(
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-        try:
-            do_something()
-        except Exception as error:
-            print("Error!")
-        ''')
+    ...     try:
+    ...         do_something()
+    ...     except Exception as error:
+    ...         print("Error!")
+    ...     ''')
     >>> node
-    <Try l.2 at 0x7f23b2e9d908>
+    <Try l.2 at 0x...>
     >>> node.handlers
-    [<ExceptHandler l.4 at 0x7f23b2e9e860>]
+    [<ExceptHandler l.4 at 0x...>]
     """
 
     _astroid_fields = ("type", "name", "body")
@@ -2655,11 +2638,8 @@ class ExceptHandler(
         yield from self.body
 
     @cached_property
-    def blockstart_tolineno(self):
-        """The line on which the beginning of this block ends.
-
-        :type: int
-        """
+    def blockstart_tolineno(self) -> int | None:
+        """The line on which the beginning of this block ends."""
         if self.name:
             return self.name.tolineno
         if self.type:
@@ -2686,7 +2666,7 @@ class For(
     >>> import astroid
     >>> node = astroid.extract_node('for thing in things: print(thing)')
     >>> node
-    <For l.1 at 0x7f23b2e8cf28>
+    <For l.1 at 0x...>
     """
 
     _astroid_fields = ("target", "iter", "body", "orelse")
@@ -2734,11 +2714,8 @@ class For(
     """
 
     @cached_property
-    def blockstart_tolineno(self):
-        """The line on which the beginning of this block ends.
-
-        :type: int
-        """
+    def blockstart_tolineno(self) -> int:
+        """The line on which the beginning of this block ends."""
         return self.iter.tolineno
 
     def get_children(self):
@@ -2757,14 +2734,14 @@ class AsyncFor(For):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    async def func(things):
-        async for thing in things:
-            print(thing)
-    ''')
+    ... async def func(things):
+    ...     async for thing in things:
+    ...         print(thing)
+    ... ''')
     >>> node
-    <AsyncFunctionDef.func l.2 at 0x7f23b2e416d8>
+    <AsyncFunctionDef.func l.2 at 0x...>
     >>> node.body[0]
-    <AsyncFor l.3 at 0x7f23b2e417b8>
+    <AsyncFor l.3 at 0x...>
     """
 
 
@@ -2775,15 +2752,15 @@ class Await(NodeNG):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    async def func(things):
-        await other_func()
-    ''')
+    ... async def func(things):
+    ...     await other_func()
+    ... ''')
     >>> node
-    <AsyncFunctionDef.func l.2 at 0x7f23b2e41748>
+    <AsyncFunctionDef.func l.2 at 0x...>
     >>> node.body[0]
-    <Expr l.3 at 0x7f23b2e419e8>
+    <Expr l.3 at 0x...>
     >>> list(node.body[0].get_children())[0]
-    <Await l.3 at 0x7f23b2e41a20>
+    <Await l.3 at 0x...>
     """
 
     _astroid_fields = ("value",)
@@ -2804,7 +2781,7 @@ class ImportFrom(_base_nodes.ImportNode):
     >>> import astroid
     >>> node = astroid.extract_node('from my_package import my_module')
     >>> node
-    <ImportFrom l.1 at 0x7f23b2e415c0>
+    <ImportFrom l.1 at 0x...>
     """
 
     _other_fields = ("modname", "names", "level", "is_lazy")
@@ -2952,7 +2929,7 @@ class Global(_base_nodes.NoChildrenNode, _base_nodes.Statement):
     >>> import astroid
     >>> node = astroid.extract_node('global a_global')
     >>> node
-    <Global l.1 at 0x7f23b2e9de10>
+    <Global l.1 at 0x...>
     """
 
     _other_fields = ("names",)
@@ -3004,7 +2981,6 @@ class Global(_base_nodes.NoChildrenNode, _base_nodes.Statement):
         if context is None or context.lookupname is None:
             raise InferenceError(node=self, context=context)
         try:
-            # pylint: disable-next=no-member
             return _infer_stmts(self.root().getattr(context.lookupname), context)
         except AttributeInferenceError as error:
             raise InferenceError(
@@ -3018,7 +2994,7 @@ class If(_base_nodes.MultiLineWithElseBlockNode, _base_nodes.Statement):
     >>> import astroid
     >>> node = astroid.extract_node('if condition: print(True)')
     >>> node
-    <If l.1 at 0x7f23b2e9dd30>
+    <If l.1 at 0x...>
     """
 
     _astroid_fields = ("test", "body", "orelse")
@@ -3039,11 +3015,8 @@ class If(_base_nodes.MultiLineWithElseBlockNode, _base_nodes.Statement):
         self.orelse = orelse
 
     @cached_property
-    def blockstart_tolineno(self):
-        """The line on which the beginning of this block ends.
-
-        :type: int
-        """
+    def blockstart_tolineno(self) -> int:
+        """The line on which the beginning of this block ends."""
         return self.test.tolineno
 
     def get_children(self):
@@ -3071,7 +3044,7 @@ class IfExp(NodeNG):
     >>> import astroid
     >>> node = astroid.extract_node('value if condition else other')
     >>> node
-    <IfExp l.1 at 0x7f23b2e9dbe0>
+    <IfExp l.1 at 0x...>
     """
 
     _astroid_fields = ("test", "body", "orelse")
@@ -3149,7 +3122,7 @@ class Import(_base_nodes.ImportNode):
     >>> import astroid
     >>> node = astroid.extract_node('import astroid')
     >>> node
-    <Import l.1 at 0x7f23b2e4e5c0>
+    <Import l.1 at 0x...>
     """
 
     _other_fields = ("names", "is_lazy")
@@ -3227,9 +3200,9 @@ class Keyword(NodeNG):
     >>> import astroid
     >>> node = astroid.extract_node('function(a_kwarg=True)')
     >>> node
-    <Call l.1 at 0x7f23b2e9e320>
+    <Call l.1 at 0x...>
     >>> node.keywords
-    [<Keyword l.1 at 0x7f23b2e9e9b0>]
+    [<Keyword l.1 at 0x...>]
     """
 
     _astroid_fields = ("value",)
@@ -3272,7 +3245,7 @@ class List(BaseContainer):
     >>> import astroid
     >>> node = astroid.extract_node('[1, 2, 3]')
     >>> node
-    <List.list l.1 at 0x7f23b2e9e128>
+    <List.list l.1 at 0x...>
     """
 
     _other_fields = ("ctx",)
@@ -3328,11 +3301,12 @@ class List(BaseContainer):
         """
         return "builtins.list"
 
-    def getitem(self, index, context: InferenceContext | None = None):
+    def getitem(
+        self, index: SuccessfulInferenceResult, context: InferenceContext | None = None
+    ) -> InferenceResult:
         """Get an item from this node.
 
         :param index: The node to use as a subscript index.
-        :type index: Const or Slice
         """
         return _container_getitem(self, self.elts, index, context=context)
 
@@ -3342,13 +3316,13 @@ class Nonlocal(_base_nodes.NoChildrenNode, _base_nodes.Statement):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    def function():
-        nonlocal var
-    ''')
+    ... def function():
+    ...     nonlocal var
+    ... ''')
     >>> node
-    <FunctionDef.function l.2 at 0x7f23b2e9e208>
+    <FunctionDef.function l.2 at 0x...>
     >>> node.body[0]
-    <Nonlocal l.3 at 0x7f23b2e9e908>
+    <Nonlocal l.3 at 0x...>
     """
 
     _other_fields = ("names",)
@@ -3399,7 +3373,7 @@ class ParamSpec(_base_nodes.AssignTypeNode):
     >>> import astroid
     >>> node = astroid.extract_node('type Alias[**P] = Callable[P, int]')
     >>> node.type_params[0]
-    <ParamSpec l.1 at 0x7f23b2e4e198>
+    <ParamSpec l.1 at 0x...>
     """
 
     _astroid_fields = ("name", "default_value")
@@ -3427,6 +3401,20 @@ class ParamSpec(_base_nodes.AssignTypeNode):
         self.name = name
         self.default_value = default_value
 
+    def pytype(self) -> Literal["typing.ParamSpec"]:
+        """Get the name of the type that this node represents.
+
+        :returns: The name of the type.
+        """
+        return "typing.ParamSpec"
+
+    def qname(self) -> Literal["typing.ParamSpec"]:
+        """Get the qualified name of the type that this node represents.
+
+        :returns: The qualified name of the type.
+        """
+        return "typing.ParamSpec"
+
     def _infer(self, context: InferenceContext | None = None) -> Iterator[ParamSpec]:
         yield self
 
@@ -3442,7 +3430,7 @@ class Pass(_base_nodes.NoChildrenNode, _base_nodes.Statement):
     >>> import astroid
     >>> node = astroid.extract_node('pass')
     >>> node
-    <Pass l.1 at 0x7f23b2e9e748>
+    <Pass l.1 at 0x...>
     """
 
 
@@ -3452,7 +3440,7 @@ class Raise(_base_nodes.Statement):
     >>> import astroid
     >>> node = astroid.extract_node('raise RuntimeError("Something bad happened!")')
     >>> node
-    <Raise l.1 at 0x7f23b2e9e828>
+    <Raise l.1 at 0x...>
     """
 
     _astroid_fields = ("exc", "cause")
@@ -3496,7 +3484,7 @@ class Return(_base_nodes.Statement):
     >>> import astroid
     >>> node = astroid.extract_node('return True')
     >>> node
-    <Return l.1 at 0x7f23b8211908>
+    <Return l.1 at 0x...>
     """
 
     _astroid_fields = ("value",)
@@ -3524,7 +3512,7 @@ class Set(BaseContainer):
     >>> import astroid
     >>> node = astroid.extract_node('{1, 2, 3}')
     >>> node
-    <Set.set l.1 at 0x7f23b2e71d68>
+    <Set.set l.1 at 0x...>
     """
 
     infer_unary_op = protocols.set_infer_unary_op
@@ -3543,9 +3531,9 @@ class Slice(NodeNG):
     >>> import astroid
     >>> node = astroid.extract_node('things[1:3]')
     >>> node
-    <Subscript l.1 at 0x7f23b2e71f60>
+    <Subscript l.1 at 0x...>
     >>> node.slice
-    <Slice l.1 at 0x7f23b2e71e80>
+    <Slice.slice l.1 at 0x...>
     """
 
     _astroid_fields = ("lower", "upper", "step")
@@ -3596,6 +3584,16 @@ class Slice(NodeNG):
         """
         return "builtins.slice"
 
+    @property
+    def name(self) -> Literal["slice"]:
+        """The name of the type that this node represents.
+
+        Inferred builtin values such as ``Const`` or ``List`` expose the name
+        of their type through ``Instance``; a ``Slice`` is not an ``Instance``,
+        so it gives the name of ``builtins.slice`` explicitly.
+        """
+        return "slice"
+
     def display_type(self) -> Literal["Slice"]:
         """A human readable type of this node.
 
@@ -3644,7 +3642,7 @@ class Starred(_base_nodes.ParentAssignNode):
     >>> import astroid
     >>> node = astroid.extract_node('*args')
     >>> node
-    <Starred l.1 at 0x7f23b2e41978>
+    <Starred l.1 at 0x...>
     """
 
     _astroid_fields = ("value",)
@@ -3692,7 +3690,7 @@ class Subscript(NodeNG):
     >>> import astroid
     >>> node = astroid.extract_node('things[1:3]')
     >>> node
-    <Subscript l.1 at 0x7f23b2e71f60>
+    <Subscript l.1 at 0x...>
     """
 
     _SUBSCRIPT_SENTINEL = object()
@@ -3745,7 +3743,9 @@ class Subscript(NodeNG):
         to the value's `getitem` method, which should
         handle each supported index type accordingly.
         """
-        from astroid import helpers  # pylint: disable=import-outside-toplevel
+        # pylint: disable-next=import-outside-toplevel
+        from astroid import helpers
+        from astroid.nodes import ClassDef  # pylint: disable=import-outside-toplevel
 
         found_one = False
         for value in self.value.infer(context):
@@ -3765,6 +3765,10 @@ class Subscript(NodeNG):
                     instance_as_index = helpers.class_instance_as_index(index)
                     if instance_as_index:
                         index_value = instance_as_index
+                    elif isinstance(value, ClassDef):
+                        # Subscripting a class, e.g. ``Container[Alias]``,
+                        # takes the index as a type argument, not as an integer.
+                        index_value = index
                 else:
                     index_value = index
 
@@ -3809,15 +3813,15 @@ class Try(_base_nodes.MultiLineWithElseBlockNode, _base_nodes.Statement):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-        try:
-            do_something()
-        except Exception as error:
-            print("Error!")
-        finally:
-            print("Cleanup!")
-        ''')
+    ...     try:
+    ...         do_something()
+    ...     except Exception as error:
+    ...         print("Error!")
+    ...     finally:
+    ...         print("Cleanup!")
+    ...     ''')
     >>> node
-    <Try l.2 at 0x7f23b2e41d68>
+    <Try l.2 at 0x...>
     """
 
     _astroid_fields = ("body", "handlers", "orelse", "finalbody")
@@ -4015,7 +4019,7 @@ class Tuple(BaseContainer):
     >>> import astroid
     >>> node = astroid.extract_node('(1, 2, 3)')
     >>> node
-    <Tuple.tuple l.1 at 0x7f23b2e41780>
+    <Tuple.tuple l.1 at 0x...>
     """
 
     _other_fields = ("ctx",)
@@ -4071,11 +4075,12 @@ class Tuple(BaseContainer):
         """
         return "builtins.tuple"
 
-    def getitem(self, index, context: InferenceContext | None = None):
+    def getitem(
+        self, index: SuccessfulInferenceResult, context: InferenceContext | None = None
+    ) -> InferenceResult:
         """Get an item from this node.
 
         :param index: The node to use as a subscript index.
-        :type index: Const or Slice
         """
         return _container_getitem(self, self.elts, index, context=context)
 
@@ -4086,7 +4091,7 @@ class TypeAlias(_base_nodes.AssignTypeNode, _base_nodes.Statement):
     >>> import astroid
     >>> node = astroid.extract_node('type Point = tuple[float, float]')
     >>> node
-    <TypeAlias l.1 at 0x7f23b2e4e198>
+    <TypeAlias l.1 at 0x...>
     """
 
     _astroid_fields = ("name", "type_params", "value")
@@ -4123,6 +4128,20 @@ class TypeAlias(_base_nodes.AssignTypeNode, _base_nodes.Statement):
         self.type_params = type_params
         self.value = value
 
+    def pytype(self) -> Literal["typing.TypeAliasType"]:
+        """Get the name of the type that this node represents.
+
+        :returns: The name of the type.
+        """
+        return "typing.TypeAliasType"
+
+    def qname(self) -> Literal["typing.TypeAliasType"]:
+        """Get the qualified name of the type that this node represents.
+
+        :returns: The qualified name of the type.
+        """
+        return "typing.TypeAliasType"
+
     def _infer(self, context: InferenceContext | None = None) -> Iterator[TypeAlias]:
         yield self
 
@@ -4136,7 +4155,7 @@ class TypeAlias(_base_nodes.AssignTypeNode, _base_nodes.Statement):
             ],
             Generator[NodeNG],
         ]
-    ] = protocols.assign_assigned_stmts
+    ] = protocols.type_alias_assigned_stmts
 
 
 class TypeVar(_base_nodes.AssignTypeNode):
@@ -4145,7 +4164,7 @@ class TypeVar(_base_nodes.AssignTypeNode):
     >>> import astroid
     >>> node = astroid.extract_node('type Point[T] = tuple[float, float]')
     >>> node.type_params[0]
-    <TypeVar l.1 at 0x7f23b2e4e198>
+    <TypeVar l.1 at 0x...>
     """
 
     _astroid_fields = ("name", "bound", "default_value")
@@ -4181,6 +4200,20 @@ class TypeVar(_base_nodes.AssignTypeNode):
         self.bound = bound
         self.default_value = default_value
 
+    def pytype(self) -> Literal["typing.TypeVar"]:
+        """Get the name of the type that this node represents.
+
+        :returns: The name of the type.
+        """
+        return "typing.TypeVar"
+
+    def qname(self) -> Literal["typing.TypeVar"]:
+        """Get the qualified name of the type that this node represents.
+
+        :returns: The qualified name of the type.
+        """
+        return "typing.TypeVar"
+
     def _infer(self, context: InferenceContext | None = None) -> Iterator[TypeVar]:
         yield self
 
@@ -4196,7 +4229,7 @@ class TypeVarTuple(_base_nodes.AssignTypeNode):
     >>> import astroid
     >>> node = astroid.extract_node('type Alias[*Ts] = tuple[*Ts]')
     >>> node.type_params[0]
-    <TypeVarTuple l.1 at 0x7f23b2e4e198>
+    <TypeVarTuple l.1 at 0x...>
     """
 
     _astroid_fields = ("name", "default_value")
@@ -4226,6 +4259,20 @@ class TypeVarTuple(_base_nodes.AssignTypeNode):
         self.name = name
         self.default_value = default_value
 
+    def pytype(self) -> Literal["typing.TypeVarTuple"]:
+        """Get the name of the type that this node represents.
+
+        :returns: The name of the type.
+        """
+        return "typing.TypeVarTuple"
+
+    def qname(self) -> Literal["typing.TypeVarTuple"]:
+        """Get the qualified name of the type that this node represents.
+
+        :returns: The qualified name of the type.
+        """
+        return "typing.TypeVarTuple"
+
     def _infer(self, context: InferenceContext | None = None) -> Iterator[TypeVarTuple]:
         yield self
 
@@ -4239,7 +4286,7 @@ UNARY_OP_METHOD = {
     "+": "__pos__",
     "-": "__neg__",
     "~": "__invert__",
-    "not": None,  # XXX not '__nonzero__'
+    "not": None,  # 'not' delegates to __bool__, there is no dedicated method
 }
 
 
@@ -4249,7 +4296,7 @@ class UnaryOp(_base_nodes.OperatorNode):
     >>> import astroid
     >>> node = astroid.extract_node('-5')
     >>> node
-    <UnaryOp l.1 at 0x7f23b2e4e198>
+    <UnaryOp l.1 at 0x...>
     """
 
     _astroid_fields = ("operand",)
@@ -4287,7 +4334,7 @@ class UnaryOp(_base_nodes.OperatorNode):
     ) -> list[util.BadUnaryOperationMessage]:
         """Get a list of type errors which can occur during inference.
 
-        Each TypeError is represented by a :class:`BadUnaryOperationMessage`,
+        Each TypeError is represented by a :class:`~astroid.util.BadUnaryOperationMessage`,
         which holds the original exception.
 
         If any inferred result is uninferable, an empty list is returned.
@@ -4393,11 +4440,11 @@ class While(_base_nodes.MultiLineWithElseBlockNode, _base_nodes.Statement):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    while condition():
-        print("True")
-    ''')
+    ... while condition():
+    ...     print("True")
+    ... ''')
     >>> node
-    <While l.2 at 0x7f23b2e4e390>
+    <While l.2 at 0x...>
     """
 
     _astroid_fields = ("test", "body", "orelse")
@@ -4423,11 +4470,8 @@ class While(_base_nodes.MultiLineWithElseBlockNode, _base_nodes.Statement):
         self.orelse = orelse
 
     @cached_property
-    def blockstart_tolineno(self):
-        """The line on which the beginning of this block ends.
-
-        :type: int
-        """
+    def blockstart_tolineno(self) -> int:
+        """The line on which the beginning of this block ends."""
         return self.test.tolineno
 
     def get_children(self):
@@ -4456,11 +4500,11 @@ class With(
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    with open(file_path) as file_:
-        print(file_.read())
-    ''')
+    ... with open(file_path) as file_:
+    ...     print(file_.read())
+    ... ''')
     >>> node
-    <With l.2 at 0x7f23b2e4e710>
+    <With l.2 at 0x...>
     """
 
     _astroid_fields = ("items", "body")
@@ -4531,18 +4575,14 @@ class With(
     """
 
     @cached_property
-    def blockstart_tolineno(self):
-        """The line on which the beginning of this block ends.
-
-        :type: int
-        """
+    def blockstart_tolineno(self) -> int:
+        """The line on which the beginning of this block ends."""
         return self.items[-1][0].tolineno
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         """Get the child nodes below this node.
 
         :returns: The children.
-        :rtype: iterable(NodeNG)
         """
         for expr, var in self.items:
             yield expr
@@ -4561,7 +4601,7 @@ class Yield(NodeNG):
     >>> import astroid
     >>> node = astroid.extract_node('yield True')
     >>> node
-    <Yield l.1 at 0x7f23b2e4e5f8>
+    <Yield l.1 at 0x...>
     """
 
     _astroid_fields = ("value",)
@@ -4591,6 +4631,14 @@ class DictUnpack(_base_nodes.NoChildrenNode):
     """Represents the unpacking of dicts into dicts using :pep:`448`."""
 
 
+# Functions for the ``conversion`` codes of ``FormattedValue``: ``!s``, ``!r``, ``!a``.
+_FORMAT_CONVERSIONS: dict[int, Callable[[object], str]] = {
+    ord("s"): str,
+    ord("r"): repr,
+    ord("a"): ascii,
+}
+
+
 class FormattedValue(NodeNG):
     """Class representing an :class:`ast.FormattedValue` node.
 
@@ -4599,9 +4647,9 @@ class FormattedValue(NodeNG):
     >>> import astroid
     >>> node = astroid.extract_node('f"Format {type_}"')
     >>> node
-    <JoinedStr l.1 at 0x7f23b2e4ed30>
+    <JoinedStr l.1 at 0x...>
     >>> node.values
-    [<Const.str l.1 at 0x7f23b2e4eda0>, <FormattedValue l.1 at 0x7f23b2e4edd8>]
+    [<Const.str l.1 at 0x...>, <FormattedValue l.1 at 0x...>]
     """
 
     _astroid_fields = ("value", "format_spec")
@@ -4668,7 +4716,6 @@ class FormattedValue(NodeNG):
         :param conversion: The type of formatting to be applied to the value.
 
         :param format_spec: The formatting to be applied to the value.
-        :type format_spec: JoinedStr or None
         """
         self.value = value
         self.conversion = conversion
@@ -4705,7 +4752,11 @@ class FormattedValue(NodeNG):
                     uninferable_already_generated = True
                     continue
                 try:
-                    formatted = format(value_to_format, format_spec.value)
+                    convert = _FORMAT_CONVERSIONS.get(self.conversion)
+                    if convert is not None and isinstance(value, Const):
+                        formatted = format(convert(value.value), format_spec.value)
+                    else:
+                        formatted = format(value_to_format, format_spec.value)
                     yield Const(
                         formatted,
                         lineno=self.lineno,
@@ -4714,9 +4765,10 @@ class FormattedValue(NodeNG):
                         end_col_offset=self.end_col_offset,
                     )
                     continue
-                except (ValueError, TypeError, MemoryError):
+                except (ValueError, TypeError, MemoryError, OverflowError):
                     # ValueError/TypeError: invalid format spec
                     # MemoryError: format spec with huge width (e.g. f'{0:11111111111}')
+                    # OverflowError: "c" with an out-of-range code point (e.g. f'{-1:c}')
                     yield util.Uninferable
                     uninferable_already_generated = True
                 continue
@@ -4731,7 +4783,7 @@ class JoinedStr(NodeNG):
     >>> import astroid
     >>> node = astroid.extract_node('f"Format {type_}"')
     >>> node
-    <JoinedStr l.1 at 0x7f23b2e4ed30>
+    <JoinedStr l.1 at 0x...>
     """
 
     _astroid_fields = ("values",)
@@ -4759,10 +4811,7 @@ class JoinedStr(NodeNG):
             source code. Note: This is after the last symbol.
         """
         self.values: list[NodeNG] = []
-        """The string expressions to be joined.
-
-        :type: list(FormattedValue or Const)
-        """
+        """The string expressions to be joined."""
 
         super().__init__(
             lineno=lineno,
@@ -4776,8 +4825,6 @@ class JoinedStr(NodeNG):
         """Do some setup after initialisation.
 
         :param value: The string expressions to be joined.
-
-        :type: list(FormattedValue or Const)
         """
         if values is not None:
             self.values = values
@@ -4847,7 +4894,7 @@ class NamedExpr(_base_nodes.AssignTypeNode):
     >>> import astroid
     >>> module = astroid.parse('if a := 1: pass')
     >>> module.body[0].test
-    <NamedExpr l.1 at 0x7f23b2e4ed30>
+    <NamedExpr l.1 at 0x...>
     """
 
     _astroid_fields = ("target", "value")
@@ -4880,10 +4927,7 @@ class NamedExpr(_base_nodes.AssignTypeNode):
             source code. Note: This is after the last symbol.
         """
         self.target: NodeNG
-        """The assignment target
-
-        :type: Name
-        """
+        """The assignment target"""
 
         self.value: NodeNG
         """The value that gets assigned in the expression"""
@@ -4989,6 +5033,9 @@ class Unknown(_base_nodes.AssignTypeNode):
     def qname(self) -> Literal["Unknown"]:
         return "Unknown"
 
+    def pytype(self) -> Literal["Unknown"]:
+        return "Unknown"
+
     def _infer(self, context: InferenceContext | None = None):
         """Inference on an Unknown node immediately terminates."""
         yield util.Uninferable
@@ -5039,14 +5086,14 @@ class Match(_base_nodes.Statement, _base_nodes.MultiLineBlockNode):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    match x:
-        case 200:
-            ...
-        case _:
-            ...
-    ''')
+    ... match x:
+    ...     case 200:
+    ...         ...
+    ...     case _:
+    ...         ...
+    ... ''')
     >>> node
-    <Match l.2 at 0x10c24e170>
+    <Match l.2 at 0x...>
     """
 
     _astroid_fields = ("subject", "cases")
@@ -5090,12 +5137,12 @@ class MatchCase(_base_nodes.MultiLineBlockNode):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    match x:
-        case 200:
-            ...
-    ''')
+    ... match x:
+    ...     case 200:
+    ...         ...
+    ... ''')
     >>> node.cases[0]
-    <MatchCase l.3 at 0x10c24e590>
+    <MatchCase l.3 at 0x...>
     """
 
     _astroid_fields = ("pattern", "guard", "body")
@@ -5135,12 +5182,12 @@ class MatchValue(Pattern):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    match x:
-        case 200:
-            ...
-    ''')
+    ... match x:
+    ...     case 200:
+    ...         ...
+    ... ''')
     >>> node.cases[0].pattern
-    <MatchValue l.3 at 0x10c24e200>
+    <MatchValue l.3 at 0x...>
     """
 
     _astroid_fields = ("value",)
@@ -5172,20 +5219,20 @@ class MatchSingleton(Pattern):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    match x:
-        case True:
-            ...
-        case False:
-            ...
-        case None:
-            ...
-    ''')
+    ... match x:
+    ...     case True:
+    ...         ...
+    ...     case False:
+    ...         ...
+    ...     case None:
+    ...         ...
+    ... ''')
     >>> node.cases[0].pattern
-    <MatchSingleton l.3 at 0x10c2282e0>
+    <MatchSingleton l.3 at 0x...>
     >>> node.cases[1].pattern
-    <MatchSingleton l.5 at 0x10c228af0>
+    <MatchSingleton l.5 at 0x...>
     >>> node.cases[2].pattern
-    <MatchSingleton l.7 at 0x10c229f90>
+    <MatchSingleton l.7 at 0x...>
     """
 
     _other_fields = ("value",)
@@ -5215,16 +5262,16 @@ class MatchSequence(Pattern):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    match x:
-        case [1, 2]:
-            ...
-        case (1, 2, *_):
-            ...
-    ''')
+    ... match x:
+    ...     case [1, 2]:
+    ...         ...
+    ...     case (1, 2, *_):
+    ...         ...
+    ... ''')
     >>> node.cases[0].pattern
-    <MatchSequence l.3 at 0x10ca80d00>
+    <MatchSequence l.3 at 0x...>
     >>> node.cases[1].pattern
-    <MatchSequence l.5 at 0x10ca80b20>
+    <MatchSequence l.5 at 0x...>
     """
 
     _astroid_fields = ("patterns",)
@@ -5256,12 +5303,12 @@ class MatchMapping(_base_nodes.AssignTypeNode, Pattern):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    match x:
-        case {1: "Hello", 2: "World", 3: _, **rest}:
-            ...
-    ''')
+    ... match x:
+    ...     case {1: "Hello", 2: "World", 3: _, **rest}:
+    ...         ...
+    ... ''')
     >>> node.cases[0].pattern
-    <MatchMapping l.3 at 0x10c8a8850>
+    <MatchMapping l.3 at 0x...>
     """
 
     _astroid_fields = ("keys", "patterns", "rest")
@@ -5308,16 +5355,16 @@ class MatchClass(Pattern):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    match x:
-        case Point2D(0, 0):
-            ...
-        case Point3D(x=0, y=0, z=0):
-            ...
-    ''')
+    ... match x:
+    ...     case Point2D(0, 0):
+    ...         ...
+    ...     case Point3D(x=0, y=0, z=0):
+    ...         ...
+    ... ''')
     >>> node.cases[0].pattern
-    <MatchClass l.3 at 0x10ca83940>
+    <MatchClass l.3 at 0x...>
     >>> node.cases[1].pattern
-    <MatchClass l.5 at 0x10ca80880>
+    <MatchClass l.5 at 0x...>
     """
 
     _astroid_fields = ("cls", "patterns", "kwd_patterns")
@@ -5363,12 +5410,12 @@ class MatchStar(_base_nodes.AssignTypeNode, Pattern):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    match x:
-        case [1, *_]:
-            ...
-    ''')
+    ... match x:
+    ...     case [1, *_]:
+    ...         ...
+    ... ''')
     >>> node.cases[0].pattern.patterns[1]
-    <MatchStar l.3 at 0x10ca809a0>
+    <MatchStar l.3 at 0x...>
     """
 
     _astroid_fields = ("name",)
@@ -5405,24 +5452,24 @@ class MatchAs(_base_nodes.AssignTypeNode, Pattern):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    match x:
-        case [1, a]:
-            ...
-        case {'key': b}:
-            ...
-        case Point2D(0, 0) as c:
-            ...
-        case d:
-            ...
-    ''')
+    ... match x:
+    ...     case [1, a]:
+    ...         ...
+    ...     case {'key': b}:
+    ...         ...
+    ...     case Point2D(0, 0) as c:
+    ...         ...
+    ...     case d:
+    ...         ...
+    ... ''')
     >>> node.cases[0].pattern.patterns[1]
-    <MatchAs l.3 at 0x10d0b2da0>
+    <MatchAs l.3 at 0x...>
     >>> node.cases[1].pattern.patterns[0]
-    <MatchAs l.5 at 0x10d0b2920>
+    <MatchAs l.5 at 0x...>
     >>> node.cases[2].pattern
-    <MatchAs l.7 at 0x10d0b06a0>
+    <MatchAs l.7 at 0x...>
     >>> node.cases[3].pattern
-    <MatchAs l.9 at 0x10d09b880>
+    <MatchAs l.9 at 0x...>
     """
 
     _astroid_fields = ("pattern", "name")
@@ -5466,12 +5513,12 @@ class MatchOr(Pattern):
 
     >>> import astroid
     >>> node = astroid.extract_node('''
-    match x:
-        case 400 | 401 | 402:
-            ...
-    ''')
+    ... match x:
+    ...     case 400 | 401 | 402:
+    ...         ...
+    ... ''')
     >>> node.cases[0].pattern
-    <MatchOr l.3 at 0x10d0b0b50>
+    <MatchOr l.3 at 0x...>
     """
 
     _astroid_fields = ("patterns",)
@@ -5498,13 +5545,46 @@ class MatchOr(Pattern):
         self.patterns = patterns
 
 
+def _infer_templatelib_instance(
+    node: TemplateStr | Interpolation,
+    classname: str,
+    context: InferenceContext | None,
+) -> Generator[InferenceResult, None, InferenceErrorInfo | None]:
+    """Infer an instance of a ``string.templatelib`` class (3.14+).
+
+    The standard library defines ``Template`` / ``Interpolation`` via
+    ``type(t"...")``, which is not statically inferable on its own; a brain
+    plugin rebuilds the real classes from the live objects so this resolves.
+    The returned instance carries *node* so that its members (e.g.
+    ``Template.strings`` or ``Interpolation.value``) can be inferred from the
+    actual template contents.
+    """
+    from astroid import objects  # pylint: disable=import-outside-toplevel
+    from astroid.nodes import ClassDef  # pylint: disable=import-outside-toplevel
+
+    try:
+        template_module = AstroidManager().ast_from_module_name("string.templatelib")
+        class_node = template_module[classname]
+    except (AstroidError, KeyError):
+        yield util.Uninferable
+        return
+    inferred_cls = util.safe_infer(class_node, context)
+    if not isinstance(inferred_cls, ClassDef):
+        yield util.Uninferable
+        return
+    if isinstance(node, TemplateStr):
+        yield objects.TemplateStrInstance(inferred_cls, node, context)
+    else:
+        yield objects.InterpolationInstance(inferred_cls, node, context)
+
+
 class TemplateStr(NodeNG):
     """Class representing an :class:`ast.TemplateStr` node.
 
     >>> import astroid
     >>> node = astroid.extract_node('t"{name} finished {place!s}"')
     >>> node
-    <TemplateStr l.1 at 0x103b7aa50>
+    <TemplateStr l.1 at 0x...>
     """
 
     _astroid_fields = ("values",)
@@ -5533,6 +5613,13 @@ class TemplateStr(NodeNG):
     def get_children(self) -> Iterator[NodeNG]:
         yield from self.values
 
+    def _infer(
+        self, context: InferenceContext | None = None, **kwargs: Any
+    ) -> Generator[InferenceResult, None, InferenceErrorInfo | None]:
+        # A t-string evaluates to a ``string.templatelib.Template`` instance
+        # at runtime, not to a ``str`` (unlike an f-string / JoinedStr).
+        yield from _infer_templatelib_instance(self, "Template", context)
+
 
 class Interpolation(NodeNG):
     """Class representing an :class:`ast.Interpolation` node.
@@ -5540,11 +5627,11 @@ class Interpolation(NodeNG):
     >>> import astroid
     >>> node = astroid.extract_node('t"{name} finished {place!s}"')
     >>> node
-    <TemplateStr l.1 at 0x103b7aa50>
+    <TemplateStr l.1 at 0x...>
     >>> node.values[0]
-    <Interpolation l.1 at 0x103b7acf0>
+    <Interpolation l.1 at 0x...>
     >>> node.values[2]
-    <Interpolation l.1 at 0x10411e5d0>
+    <Interpolation l.1 at 0x...>
     """
 
     _astroid_fields = ("value", "format_spec")
@@ -5605,6 +5692,13 @@ class Interpolation(NodeNG):
         if self.format_spec:
             yield self.format_spec
 
+    def _infer(
+        self, context: InferenceContext | None = None, **kwargs: Any
+    ) -> Generator[InferenceResult, None, InferenceErrorInfo | None]:
+        # An interpolation field evaluates to a
+        # ``string.templatelib.Interpolation`` instance at runtime.
+        yield from _infer_templatelib_instance(self, "Interpolation", context)
+
 
 # constants ##############################################################
 
@@ -5628,28 +5722,28 @@ CONST_CLS: dict[type, type[NodeNG]] = {
 
 
 def _create_basic_elements(
-    value: Iterable[Any], node: List | Set | Tuple
+    value: Iterable[Any], node: List | Set | Tuple, building: set[int]
 ) -> list[NodeNG]:
     """Create a list of nodes to function as the elements of a new node."""
     elements: list[NodeNG] = []
     for element in value:
         # NOTE: avoid accessing any attributes of element in the loop.
-        element_node = const_factory(element)
+        element_node = _const_factory(element, building)
         element_node.parent = node
         elements.append(element_node)
     return elements
 
 
 def _create_dict_items(
-    values: Mapping[Any, Any], node: Dict
+    values: Mapping[Any, Any], node: Dict, building: set[int]
 ) -> list[tuple[SuccessfulInferenceResult, SuccessfulInferenceResult]]:
     """Create a list of node pairs to function as the items of a new dict node."""
     elements: list[tuple[SuccessfulInferenceResult, SuccessfulInferenceResult]] = []
     for key, value in values.items():
         # NOTE: avoid accessing any attributes of both key and value in the loop.
-        key_node = const_factory(key)
+        key_node = _const_factory(key, building)
         key_node.parent = node
-        value_node = const_factory(value)
+        value_node = _const_factory(value, building)
         value_node.parent = node
         elements.append((key_node, value_node))
     return elements
@@ -5657,6 +5751,15 @@ def _create_dict_items(
 
 def const_factory(value: Any) -> ConstFactoryResult:
     """Return an astroid node for a python value."""
+    return _const_factory(value, set())
+
+
+def _const_factory(value: Any, building: set[int]) -> ConstFactoryResult:
+    """Return an astroid node for value.
+
+    ``building`` holds the ids of the containers whose elements are being
+    converted, i.e. the containers value is nested in.
+    """
     # NOTE: avoid accessing any attributes of value until it is known that value
     # is of a const type, to avoid possibly triggering code for a live object.
     # Accesses include value.__class__ and isinstance(value, ...), but not type(value).
@@ -5674,6 +5777,18 @@ def const_factory(value: Any) -> ConstFactoryResult:
 
     instance: List | Set | Tuple | Dict
     initializer_cls = CONST_CLS[value_type]
+    if initializer_cls is Const:
+        return Const(value)
+
+    # A live container can hold itself, directly or through other containers
+    # (``namespace = globals()``): converting it again would recurse forever,
+    # so the back reference becomes an EmptyNode, like a non-const object.
+    value_id = id(value)
+    if value_id in building:
+        node = EmptyNode()
+        node.object = value
+        return node
+    building.add(value_id)
     if issubclass(initializer_cls, (List, Set, Tuple)):
         instance = initializer_cls(
             lineno=None,
@@ -5682,9 +5797,9 @@ def const_factory(value: Any) -> ConstFactoryResult:
             end_lineno=None,
             end_col_offset=None,
         )
-        instance.postinit(_create_basic_elements(value, instance))
-        return instance
-    if issubclass(initializer_cls, Dict):
+        instance.postinit(_create_basic_elements(value, instance, building))
+    else:
+        assert issubclass(initializer_cls, Dict)
         instance = initializer_cls(
             lineno=None,
             col_offset=None,
@@ -5692,6 +5807,6 @@ def const_factory(value: Any) -> ConstFactoryResult:
             end_lineno=None,
             end_col_offset=None,
         )
-        instance.postinit(_create_dict_items(value, instance))
-        return instance
-    return Const(value)
+        instance.postinit(_create_dict_items(value, instance, building))
+    building.remove(value_id)
+    return instance

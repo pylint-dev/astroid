@@ -15,7 +15,9 @@ from astroid import builder, nodes
 from astroid.brain.brain_numpy_utils import (
     NUMPY_VERSION_TYPE_HINTS_SUPPORT,
     numpy_supports_type_hints,
+    numpy_version_2_or_later,
 )
+from astroid.manager import AstroidManager
 
 
 @unittest.skipUnless(HAS_NUMPY, "This test requires the numpy library.")
@@ -151,6 +153,29 @@ class NumpyBrainNdarrayTest(unittest.TestCase):
                 )
 
     @unittest.skipUnless(
+        HAS_NUMPY and numpy_version_2_or_later(),
+        "This test requires the numpy library with version 2 or later.",
+    )
+    def test_numpy_ndarray_numpy_2_members(self):
+        """Test members added to ndarray in NumPy 2.0."""
+        inferred_values = list(self._inferred_ndarray_attribute("mT"))
+        self.assertTrue(len(inferred_values) == 1)
+        self.assertTrue(inferred_values[-1].pytype() in ".ndarray")
+
+        inferred_values = list(self._inferred_ndarray_method_call("to_device"))
+        self.assertTrue(len(inferred_values) == 1)
+        self.assertTrue(inferred_values[-1].pytype() in ".ndarray")
+
+        node = builder.extract_node("""
+        import numpy as np
+        test_array = np.ndarray((2, 2))
+        test_array.device
+        """)
+        inferred_values = list(node.infer())
+        self.assertTrue(len(inferred_values) == 1)
+        self.assertIsInstance(inferred_values[-1], nodes.Const)
+
+    @unittest.skipUnless(
         HAS_NUMPY and numpy_supports_type_hints(),
         f"This test requires the numpy library with a version above {NUMPY_VERSION_TYPE_HINTS_SUPPORT}",
     )
@@ -164,3 +189,55 @@ class NumpyBrainNdarrayTest(unittest.TestCase):
         cls_node = node.inferred()[0]
         self.assertIsInstance(cls_node, nodes.ClassDef)
         self.assertEqual(cls_node.name, "ndarray")
+
+
+def test_ndarray_class_is_built_once() -> None:
+    """Each inference of ndarray gives the same class until the cache is cleared."""
+    apple, banana = builder.extract_node("""
+    import numpy
+    numpy.ndarray  #@
+    numpy.ndarray  #@
+    """)
+    ndarray = apple.inferred()[0]
+    assert isinstance(ndarray, nodes.ClassDef)
+    assert banana.inferred()[0] is ndarray
+
+    AstroidManager().clear_cache()
+    cherry = builder.extract_node("""
+    import numpy
+    numpy.ndarray  #@
+    """)
+    assert cherry.inferred()[0] is not ndarray
+
+
+def test_analysed_code_does_not_change_the_ndarray_class() -> None:
+    """Attributes that the analysed code assigns stay out of the shared class.
+
+    numpy.ma assigns ``m.shape = (1, )`` to an ndarray it gets from another
+    module. Every later ``array.shape`` would then infer to that tuple too.
+    """
+    builder.parse(
+        """
+    import numpy
+    Basket = numpy.ndarray
+    def make_apple():
+        return numpy.ndarray((1, 2))
+    """,
+        module_name="fruit_basket",
+    )
+    builder.parse("""
+    import fruit_basket
+    apple = fruit_basket.make_apple()
+    apple.shape = (1, )
+    apple.color = "red"
+    fruit_basket.Basket.flavor = "sweet"
+    """)
+    banana = builder.extract_node("""
+    import numpy
+    banana = numpy.ndarray((2, 2))
+    banana.shape  #@
+    """)
+    assert [value.pytype() for value in banana.inferred()] == [".ndarray"]
+    ndarray = builder.extract_node("import numpy\nnumpy.ndarray").inferred()[0]
+    assert "color" not in ndarray.instance_attrs
+    assert "flavor" not in ndarray.locals

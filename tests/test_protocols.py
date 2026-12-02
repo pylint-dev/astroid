@@ -8,15 +8,25 @@ import contextlib
 import unittest
 from collections.abc import Callable, Iterator
 from typing import Any
+from unittest import mock
 
 import pytest
 
 import astroid
-from astroid import extract_node, nodes
+from astroid import builder, extract_node, nodes, protocols
+from astroid.bases import Instance
 from astroid.const import PY312_PLUS
+from astroid.context import InferenceContext
 from astroid.exceptions import InferenceError
 from astroid.manager import AstroidManager
 from astroid.util import Uninferable, UninferableBase
+
+try:
+    import typing_extensions  # pylint: disable=unused-import
+
+    HAS_TYPING_EXTENSIONS = True
+except ImportError:
+    HAS_TYPING_EXTENSIONS = False
 
 
 @contextlib.contextmanager
@@ -141,6 +151,51 @@ class ProtocolTests(unittest.TestCase):
         assigned = next(starred.assigned_stmts())
         assert isinstance(assigned, nodes.List)
         assert assigned.as_string() == "[2, 3]"
+
+    def test_assigned_stmts_starred_for_opaque_inner_element(self) -> None:
+        """Regression test for https://github.com/pylint-dev/astroid/issues/3378.
+
+        The lookup loop used to break out leaving a single intermediate node
+        in the inferred List's ``elts``, crashing consumers with ``TypeError``.
+        """
+        for code in (
+            # the inner element has no itered(): Call, Name
+            """
+            for a, (b, *c) in [[1, object()]]: #@
+                pass
+            """,
+            """
+            x = 5
+            for a, (b, *c) in [[1, x]]: #@
+                pass
+            """,
+            # an intermediate index lookup raises IndexError
+            """
+            for (a, (b, *c)), in [[[1]]]: #@
+                pass
+            """,
+            # the first lookup already fails
+            """
+            x = 5
+            for a, (b, *c) in [x]: #@
+                pass
+            """,
+            """
+            for a, *c in [object()]: #@
+                pass
+            """,
+        ):
+            assign_stmts = extract_node(code)
+            starred = next(assign_stmts.nodes_of_class(nodes.Starred))
+            self.assertIs(next(starred.assigned_stmts()), Uninferable)
+
+    def test_inference_starred_for_opaque_inner_element(self) -> None:
+        """Inferring the starred name itself must not raise ``TypeError``."""
+        name_node = extract_node("""
+        for a, (b, *c) in [[1, object()]]:
+            c #@
+        """)
+        self.assertEqual(name_node.inferred(), [Uninferable])
 
     def _get_starred_stmts(self, code: str) -> list | UninferableBase:
         assign_stmt = extract_node(f"{code} #@")
@@ -386,6 +441,49 @@ class ProtocolTests(unittest.TestCase):
         parsed = extract_node("1 << 123456789")
         assert parsed.inferred() == [Uninferable]
 
+    @staticmethod
+    def test_uninferable_string_concatenation() -> None:
+        """The concatenated string would be prohibitively expensive to build."""
+        parsed = extract_node('("a" * 60000000) + ("b" * 60000000)')
+        assert parsed.inferred() == [Uninferable]
+
+    @staticmethod
+    def test_uninferable_bytes_concatenation() -> None:
+        parsed = extract_node('(b"a" * 60000000) + (b"b" * 60000000)')
+        assert parsed.inferred() == [Uninferable]
+
+    @staticmethod
+    def test_string_concatenation_small_still_infers() -> None:
+        parsed = extract_node('"ab" + "cd"')
+        assert parsed.inferred()[0].value == "abcd"
+
+    @staticmethod
+    def test_uninferable_list_concatenation() -> None:
+        """The concatenated list would be prohibitively expensive to build.
+
+        Lower the cap so the operands stay small: with the real one, they
+        hold 50 million elements each and inference walks them all several
+        times, which takes minutes under coverage on PyPy.
+        """
+        with mock.patch.object(protocols, "_MAX_INFERRED_SIZE", 10):
+            at_cap = extract_node("([1] * 5) + ([1] * 5)").inferred()
+            above_cap = extract_node("([1] * 5) + ([1] * 6)").inferred()
+        assert [len(node.elts) for node in at_cap] == [10]
+        assert above_cap == [Uninferable]
+
+    @staticmethod
+    def test_uninferable_oversized_percent_formatting() -> None:
+        """The % guard in const_infer_binary_op backs up the dedicated handler.
+
+        Normal inference routes str/bytes % through
+        _infer_old_style_string_formatting, so invoke the protocol directly.
+        """
+        parsed = extract_node('"%1000000000d" % 1')
+        result = parsed.left.infer_binary_op(
+            parsed, "%", parsed.right, InferenceContext(), None
+        )
+        assert list(result) == [Uninferable]
+
 
 def test_named_expr_inference() -> None:
     code = """
@@ -538,3 +636,153 @@ class TestGenericTypeSyntax:
         assigned = next(param_spec.name.assigned_stmts())
         assert isinstance(assigned, nodes.ParamSpec)
         assert assigned is param_spec
+
+
+class StubAnnotationInferenceTest(unittest.TestCase):
+    def test_wrapper_lookup_preserves_inference_context(self) -> None:
+        module = builder.parse(
+            """
+            from typing import Dict
+            x: Dict[str, int] = ...
+            """,
+            is_stub=True,
+        )
+        assignment = module.body[1]
+        inferred = list(
+            protocols.infer_instance_from_annotation(
+                assignment.annotation, ctx=InferenceContext()
+            )
+        )
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], Instance)
+        assert inferred[0].name == "Dict"
+
+    def test_stub_annassign_infers_instance(self) -> None:
+        module = builder.parse("x: int = ...", is_stub=True)
+        ann = module.body[0]
+        inferred = list(ann.assigned_stmts())
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], Instance)
+        assert inferred[0].name == "int"
+
+    def test_stub_classvar_unwrapped(self) -> None:
+        module = builder.parse(
+            """
+            from typing import ClassVar
+            x: ClassVar[int] = ...
+            """,
+            is_stub=True,
+        )
+        ann = module.body[1]
+        inferred = list(ann.assigned_stmts())
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], Instance)
+        assert inferred[0].name == "int"
+
+    def test_stub_qualified_classvar_unwrapped(self) -> None:
+        module = builder.parse(
+            """
+            import typing
+            x: typing.ClassVar[int] = ...
+            """,
+            is_stub=True,
+        )
+        ann = module.body[1]
+        inferred = list(ann.assigned_stmts())
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], Instance)
+        assert inferred[0].name == "int"
+
+    def test_stub_aliased_final_unwrapped(self) -> None:
+        module = builder.parse(
+            """
+            from typing import Final as Immutable
+            x: Immutable[int] = ...
+            """,
+            is_stub=True,
+        )
+        ann = module.body[1]
+        inferred = list(ann.assigned_stmts())
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], Instance)
+        assert inferred[0].name == "int"
+
+    def test_user_defined_final_is_not_unwrapped(self) -> None:
+        module = builder.parse(
+            """
+            class Final:
+                def __class_getitem__(cls, item): ...
+            x: Final[int] = ...
+            """,
+            is_stub=True,
+        )
+        ann = module.body[1]
+        inferred = list(ann.assigned_stmts())
+        assert len(inferred) == 1
+        assert inferred[0] is Uninferable
+
+    def test_unknown_subscript_annotation_is_uninferable(self) -> None:
+        module = builder.parse("x: Missing[int] = ...", is_stub=True)
+        ann = module.body[0]
+        inferred = list(ann.assigned_stmts())
+        assert len(inferred) == 1
+        assert inferred[0] is Uninferable
+
+    def test_stub_annotated_unwrapped(self) -> None:
+        module = builder.parse(
+            """
+            from typing import Annotated
+            x: Annotated[int, 'meta'] = ...
+            """,
+            is_stub=True,
+        )
+        ann = module.body[1]
+        inferred = list(ann.assigned_stmts())
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], Instance)
+        assert inferred[0].name == "int"
+
+    @pytest.mark.skipif(
+        not HAS_TYPING_EXTENSIONS, reason="Requires the typing_extensions library"
+    )
+    def test_stub_typing_extensions_annotated_unwrapped(self) -> None:
+        module = builder.parse(
+            """
+            from typing_extensions import Annotated
+            x: Annotated[int, 'meta'] = ...
+            """,
+            is_stub=True,
+        )
+        ann = module.body[1]
+        inferred = list(ann.assigned_stmts())
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], Instance)
+        assert inferred[0].name == "int"
+
+    def test_stub_assign_with_type_comment(self) -> None:
+        module = builder.parse("x = ...  # type: int", is_stub=True)
+        assign = module.body[0]
+        inferred = list(assign.assigned_stmts())
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], Instance)
+        assert inferred[0].name == "int"
+
+    def test_stub_annassign_undefined_annotation(self) -> None:
+        module = builder.parse("x: Undefined = ...", is_stub=True)
+        ann = module.body[0]
+        inferred = list(ann.assigned_stmts())
+        assert len(inferred) == 1
+        assert inferred[0] is Uninferable
+
+    def test_stub_annassign_non_type_annotation(self) -> None:
+        module = builder.parse(
+            """
+            MY_CONST = 42
+            x: MY_CONST = ...
+            """,
+            is_stub=True,
+        )
+        ann = module.body[1]
+        inferred = list(ann.assigned_stmts())
+        assert len(inferred) == 1
+        assert inferred[0] is Uninferable

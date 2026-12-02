@@ -13,6 +13,7 @@ import random
 import sys
 import textwrap
 import unittest
+import unittest.mock
 import warnings
 from typing import Any
 
@@ -25,13 +26,13 @@ from astroid import (
     builder,
     extract_node,
     nodes,
+    objects,
     parse,
     transforms,
     util,
 )
 from astroid.const import (
     IS_PYPY,
-    PY311_PLUS,
     PY312_PLUS,
     PY313_PLUS,
     PY314_PLUS,
@@ -44,10 +45,12 @@ from astroid.exceptions import (
     AstroidSyntaxError,
     AstroidTypeError,
     AttributeInferenceError,
+    NoDefault,
     StatementMissing,
 )
 from astroid.nodes.node_classes import UNATTACHED_UNKNOWN
 from astroid.nodes.scoped_nodes import SYNTHETIC_ROOT
+from astroid.typing import SuccessfulInferenceResult
 from tests.testdata.python3.recursion_error import LONG_CHAINED_METHOD_CALL
 
 from . import resources
@@ -82,6 +85,14 @@ class AsStringTest(resources.SysPathSetup, unittest.TestCase):
         inferred = next(binop.infer())
         self.assertEqual(inferred.as_string(), "[Uninferable]")
         self.assertEqual(binop.as_string(), "[arg] * 1")
+
+    def test_as_string_int_past_str_digits_limit(self) -> None:
+        # repr() of this int raises ValueError under the default
+        # sys.get_int_max_str_digits() limit; hex is exempt and round-trips.
+        node = builder.extract_node("10 ** 5000")
+        inferred = next(node.infer())
+        self.assertEqual(inferred.as_string(), hex(10**5000))
+        self.assertEqual(builder.extract_node(inferred.as_string()).value, 10**5000)
 
     def test_frozenset_as_string(self) -> None:
         ast_nodes = builder.extract_node("""
@@ -160,6 +171,31 @@ def function(var):
         ast = abuilder.string_build(code)
         self.assertEqual(ast.as_string(), code)
 
+    def test_docstring_as_string_roundtrip(self) -> None:
+        """A docstring must not be able to break out of or inject into as_string()."""
+        docstrings = (
+            'ends with a quote"',
+            'has a """ triple quote',
+            "a\x00b",  # NUL collides with the newline sentinel
+            "carriage\rreturn",
+            "back\\slash",
+        )
+        templates = ("def f():\n    {}\n    x = 1", "class C:\n    {}\n    x = 1")
+        for doc in docstrings:
+            for template in templates:
+                rebuilt = abuilder.string_build(template.format(repr(doc)))
+                # The rendered source must reparse to the same docstring, with no
+                # statement smuggled in past the literal.
+                scope = abuilder.string_build(rebuilt.as_string()).body[0]
+                self.assertEqual(scope.doc_node.value, doc)
+                self.assertEqual(len(scope.body), 1)
+
+        module = abuilder.string_build(repr('a module """ docstring'))
+        self.assertEqual(
+            abuilder.string_build(module.as_string()).doc_node.value,
+            'a module """ docstring',
+        )
+
     def test_3k_annotations_and_metaclass(self) -> None:
         code = '''
         def function(var: int):
@@ -199,12 +235,12 @@ class Language(metaclass=Natural):
             self.assertEqual(ast.as_string(), code)
 
     def test_slice_and_subscripts(self) -> None:
-        code = """a[:1] = bord[2:]
-a[:1] = bord[2:]
+        code = """a[:1] = edge[2:]
+a[:1] = edge[2:]
 del bree[3:d]
-bord[2:]
+edge[2:]
 del av[d::f], a[df:]
-a[:1] = bord[2:]
+a[:1] = edge[2:]
 del SRC[::1, newaxis, 1:]
 tous[vals] = 1010
 del thousand[key]
@@ -212,7 +248,7 @@ del a[::2], a[:-1:step]
 del Fee.form[left:]
 aout.vals = miles.of_stuff
 del (ccok, (name.thing, foo.attrib.value)), Fee.form[left:]
-if all[1] == bord[0:]:
+if all[1] == edge[0:]:
     pass\n\n"""
         ast = abuilder.string_build(code)
         self.assertEqual(ast.as_string(), code)
@@ -706,6 +742,31 @@ class ConstNodeTest(unittest.TestCase):
     def test_str(self) -> None:
         self._test("a")
 
+    def test_self_referencing_containers(self) -> None:
+        loop: list[Any] = [1]
+        loop.append(loop)
+        mapping: dict[str, Any] = {"loop": loop}
+        mapping["mapping"] = (mapping,)
+
+        node = nodes.const_factory(mapping)
+
+        assert isinstance(node, nodes.Dict)
+        (_, loop_node), (_, tuple_node) = node.items
+        assert isinstance(loop_node, nodes.List)
+        assert isinstance(loop_node.elts[0], nodes.Const)
+        assert isinstance(loop_node.elts[1], nodes.EmptyNode)
+        assert loop_node.elts[1].object is loop
+        assert isinstance(tuple_node, nodes.Tuple)
+        assert isinstance(tuple_node.elts[0], nodes.EmptyNode)
+        assert tuple_node.elts[0].object is mapping
+
+    def test_shared_container_is_not_a_cycle(self) -> None:
+        shared = [1]
+        node = nodes.const_factory([shared, shared])
+        assert isinstance(node, nodes.List)
+        assert [type(elt) for elt in node.elts] == [nodes.List, nodes.List]
+        assert [elt.elts[0].value for elt in node.elts] == [1, 1]
+
     def test_unicode(self) -> None:
         self._test("a")
 
@@ -1004,7 +1065,6 @@ class BoundMethodNodeTest(unittest.TestCase):
         ):
             self._is_property(ast, prop)
 
-    @pytest.mark.skipif(not PY311_PLUS, reason="Uses enum.property introduced in 3.11")
     def test_is_standard_property_py311(self) -> None:
         # Test to make sure the Python-provided property decorators
         # are properly interpreted as properties
@@ -1093,6 +1153,43 @@ class BoundMethodNodeTest(unittest.TestCase):
         ):
             self._is_property(ast, prop)
 
+    def test_possible_property_name_outside_class(self) -> None:
+        # A decorator with a POSSIBLE_PROPERTIES name only makes a property
+        # in a class body: elsewhere, the function stays a callable function.
+        ast = builder.parse("""
+        def lazy(func): return func
+        def reify(func): return func
+
+        @lazy
+        def lazy_function(): return 42
+
+        @reify
+        def reified_function(): return 42
+
+        def outer():
+            @lazy
+            def inner(): return 42
+            return inner
+        """)
+        for function in (
+            ast["lazy_function"],
+            ast["reified_function"],
+            ast["outer"].body[0],
+        ):
+            inferred = next(function.infer())
+            self.assertNotIsInstance(inferred, objects.Property, function.name)
+            self.assertTrue(inferred.callable(), function.name)
+
+    def test_standard_property_outside_class(self) -> None:
+        # A real property object is not callable, wherever it is defined
+        ast = builder.parse("""
+        @property
+        def color(): return "red"
+        """)
+        inferred = next(ast["color"].infer())
+        self.assertIsInstance(inferred, objects.Property)
+        self.assertFalse(inferred.callable())
+
     def test_is_standard_property_subclass(self) -> None:
         # Test to make sure that subclasses of the Python-provided property decorators
         # are properly interpreted as properties
@@ -1134,7 +1231,6 @@ class BoundMethodNodeTest(unittest.TestCase):
         ):
             self._is_property(ast, prop)
 
-    @pytest.mark.skipif(not PY311_PLUS, reason="Uses enum.property introduced in 3.11")
     def test_is_standard_property_subclass_py311(self) -> None:
         # Test to make sure that subclasses of the Python-provided property decorators
         # are properly interpreted as properties
@@ -1459,6 +1555,7 @@ def test_unknown() -> None:
     assert isinstance(next(UNATTACHED_UNKNOWN.infer()), type(util.Uninferable))
     assert isinstance(UNATTACHED_UNKNOWN.name, str)
     assert isinstance(UNATTACHED_UNKNOWN.qname(), str)
+    assert isinstance(UNATTACHED_UNKNOWN.pytype(), str)
 
 
 def test_type_comments_with() -> None:
@@ -1853,6 +1950,36 @@ def test_parse_fstring_debug_mode() -> None:
     assert node.as_string() == "f'3={3!r}'"
 
 
+def test_fstring_as_string_roundtrip_with_mixed_quotes() -> None:
+    # Adjacent f-strings merge into one JoinedStr whose parts together contain
+    # every candidate quote style, so as_string() must not pick a delimiter that
+    # reappears in the body: that would terminate the f-string early and let the
+    # tail reparse as a different expression.
+    node = astroid.extract_node("""
+    f'\"""{v}' f"'''"
+    """)
+    assert isinstance(node, nodes.JoinedStr)
+    reparsed = astroid.extract_node(node.as_string())
+    assert isinstance(reparsed, nodes.JoinedStr)
+    assert reparsed.as_string() == node.as_string()
+
+    # A body crafted to inject an operator must still round-trip to an f-string.
+    injected = astroid.extract_node("""
+    f"A'''+BAD+'''B{v}" f'\"""'
+    """)
+    assert isinstance(astroid.extract_node(injected.as_string()), nodes.JoinedStr)
+
+    # Both single-character quotes occur inside the expression part, so the
+    # fallback must move on to a triple-quoted delimiter.
+    mixed = astroid.extract_node("""
+    f"'''" f'\"""' f'''{d["it's"]}'''
+    """)
+    assert isinstance(mixed, nodes.JoinedStr)
+    reparsed = astroid.extract_node(mixed.as_string())
+    assert isinstance(reparsed, nodes.JoinedStr)
+    assert reparsed.as_string() == mixed.as_string()
+
+
 def test_parse_type_comments_with_proper_parent() -> None:
     code = """
     class D: #@
@@ -2196,6 +2323,190 @@ class TestTemplateString:
         assert value.conversion == ord("r")
         assert isinstance(value.format_spec, nodes.JoinedStr)
 
+    @staticmethod
+    def test_template_string_as_string() -> None:
+        code = textwrap.dedent("""
+        a = t'plain'
+        b = t''
+        c = t'{x}'
+        d = t'{x!r} {x!s} {x!a}'
+        e = t'{x:.3}'
+        f = t'{x:{width}.{precision}}'
+        g = t'{x!r:>{width}}'
+        h = t'prefix {x} infix {y} suffix'
+        i = t'{{ escaped }} {x}'
+        j = t'\\n\\t'
+        """).strip()
+        ast = abuilder.string_build(code)
+        assert ast.as_string().strip() == code
+
+    @staticmethod
+    def test_template_string_inference() -> None:
+        # A t-string evaluates to a ``string.templatelib.Template`` instance,
+        # not to a ``str`` (unlike an f-string).
+        node = builder.extract_node('t"{1} and {2}"')
+        inferred = list(node.infer())
+        assert len(inferred) == 1
+        instance = inferred[0]
+        assert isinstance(instance, bases.Instance)
+        assert instance.pytype() == "string.templatelib.Template"
+
+        # An interpolation field is a ``string.templatelib.Interpolation``.
+        interpolation = node.values[0]
+        assert isinstance(interpolation, nodes.Interpolation)
+        inferred_interp = list(interpolation.infer())
+        assert len(inferred_interp) == 1
+        assert isinstance(inferred_interp[0], bases.Instance)
+        assert inferred_interp[0].pytype() == "string.templatelib.Interpolation"
+
+    @staticmethod
+    def _member(instance, name):
+        """Return the single inferred value of ``instance.<name>``."""
+        attr = instance.getattr(name)
+        assert len(attr) == 1
+        return attr[0]
+
+    @staticmethod
+    def _const_tuple(tuple_node):
+        assert isinstance(tuple_node, nodes.Tuple)
+        return [elt.value for elt in tuple_node.elts]
+
+    def test_template_string_member_inference(self) -> None:
+        # The members are reconstructed from the actual template contents,
+        # matching the PEP 750 runtime semantics.
+        node = builder.extract_node(textwrap.dedent("""
+        name = "World"
+        t"a {name!r:>{5}} b {1} c"  #@
+        """))
+        instance = next(node.infer())
+        assert isinstance(instance, bases.Instance)
+        assert instance.pytype() == "string.templatelib.Template"
+
+        # strings: constant segments, len == len(interpolations) + 1
+        assert self._const_tuple(self._member(instance, "strings")) == [
+            "a ",
+            " b ",
+            " c",
+        ]
+        # values: the inferred interpolation values
+        assert self._const_tuple(self._member(instance, "values")) == ["World", 1]
+
+        interpolations = self._member(instance, "interpolations")
+        assert isinstance(interpolations, nodes.Tuple)
+        assert len(interpolations.elts) == 2
+
+        first = interpolations.elts[0]
+        assert first.pytype() == "string.templatelib.Interpolation"
+        assert self._member(first, "value").value == "World"
+        assert self._member(first, "expression").value == "name"
+        assert self._member(first, "conversion").value == "r"
+        assert self._member(first, "format_spec").value == ">5"
+
+        second = interpolations.elts[1]
+        assert self._member(second, "value").value == 1
+        assert self._member(second, "expression").value == "1"
+        assert self._member(second, "conversion").value is None
+        assert self._member(second, "format_spec").value == ""
+
+    @staticmethod
+    def test_template_string_plain_members() -> None:
+        node = builder.extract_node('t"just text"')
+        instance = next(node.infer())
+        strings = instance.getattr("strings")[0]
+        assert [elt.value for elt in strings.elts] == ["just text"]
+        assert instance.getattr("values")[0].elts == []
+        assert instance.getattr("interpolations")[0].elts == []
+
+    @staticmethod
+    def test_template_string_inference_template_class_missing() -> None:
+        # If ``string.templatelib`` does not provide the expected classes
+        # (e.g. the module failed to build), inference falls back to
+        # Uninferable instead of raising.
+        node = builder.extract_node('t"{1}"')
+        empty_module = astroid.parse("")
+        with unittest.mock.patch.dict(
+            astroid.MANAGER.astroid_cache, {"string.templatelib": empty_module}
+        ):
+            assert list(node.infer()) == [Uninferable]
+            assert list(node.values[0].infer()) == [Uninferable]
+
+    @staticmethod
+    def test_template_string_inference_template_not_a_class() -> None:
+        # If the ``Template`` / ``Interpolation`` names do not resolve to
+        # classes, inference falls back to Uninferable instead of raising.
+        node = builder.extract_node('t"{1}"')
+        fake_module = astroid.parse("Template = 1\nInterpolation = 1")
+        with unittest.mock.patch.dict(
+            astroid.MANAGER.astroid_cache, {"string.templatelib": fake_module}
+        ):
+            assert list(node.infer()) == [Uninferable]
+            assert list(node.values[0].infer()) == [Uninferable]
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "code",
+        [
+            't"\'\\""',
+            't"a\\"{x}\'"',
+            "t\"{d['k']}\"",
+            't"{x:\'>10}"',
+            "t'{x:\">10}'",
+            "t\"{d['k']:\\\">10}'\"",
+            "t\"{x:{'a'}}\"",
+            't"""line\nbreak {x}"""',
+            "t'{x=}'",
+        ],
+    )
+    def test_template_string_as_string_round_trip(code: str) -> None:
+        # The rendered t-string must parse back to the same AST, whatever
+        # quotes the literal parts and the format specs contain.
+        node = builder.extract_node(code)
+        round_tripped = builder.extract_node(node.as_string())
+        assert round_tripped.repr_tree() == node.repr_tree()
+
+    def test_template_string_dunder_members(self) -> None:
+        # The usual instance attributes still work on the special models.
+        template = next(builder.extract_node('t"{1}"').infer())
+        assert self._member(template, "__class__").qname() == (
+            "string.templatelib.Template"
+        )
+        assert isinstance(self._member(template, "__doc__"), nodes.Const)
+        interpolation = self._member(template, "interpolations").elts[0]
+        assert self._member(interpolation, "__class__").qname() == (
+            "string.templatelib.Interpolation"
+        )
+
+    def test_template_string_members_keep_call_context(self) -> None:
+        # The interpolated expressions are inferred in the context the t-string
+        # was inferred in, so call arguments resolve.
+        node = builder.extract_node(textwrap.dedent("""
+        def greet(name, width):
+            return t"hi {name:>{width}}"
+        greet("Ada", 5)  #@
+        """))
+        template = next(node.infer())
+        assert self._const_tuple(self._member(template, "values")) == ["Ada"]
+        interpolation = self._member(template, "interpolations").elts[0]
+        assert self._member(interpolation, "value").value == "Ada"
+        assert self._member(interpolation, "format_spec").value == ">5"
+
+    def test_template_string_concatenation(self) -> None:
+        node = builder.extract_node('t"a {1}" + t"b {2}"')
+        template = next(node.infer())
+        assert template.pytype() == "string.templatelib.Template"
+        assert self._const_tuple(self._member(template, "strings")) == [
+            "a ",
+            "b ",
+            "",
+        ]
+        assert self._const_tuple(self._member(template, "values")) == [1, 2]
+
+    @staticmethod
+    def test_template_string_concatenation_with_str() -> None:
+        # ``Template + str`` raises ``TypeError`` at runtime.
+        node = builder.extract_node('t"a {1}" + "b"')
+        assert list(node.infer()) == [Uninferable]
+
 
 @pytest.mark.parametrize(
     "node",
@@ -2266,6 +2577,33 @@ def test_arguments_default_value():
 
     node = extract_node("def fruit(seeds, flavor='good', *, peel='maybe'): ...")
     assert node.args.default_value("flavor").value == "good"
+
+
+@pytest.mark.parametrize("func", ["def f(x, *y, y): ...", "def f(x, *, y, **y): ..."])
+def test_arguments_default_value_name_shared_with_vararg(func: str) -> None:
+    """An argument may repeat the name of ``*args`` or ``**kwargs``.
+
+    Such a definition parses even though it does not compile, so the name of a
+    variadic argument does not identify it on its own.
+    """
+    node = extract_node(func)
+    with pytest.raises(NoDefault):
+        node.args.default_value("x")
+    with pytest.raises(NoDefault):
+        node.args.default_value("y")
+
+
+def test_arguments_default_value_positional_shares_vararg_name() -> None:
+    """The default of a positional argument shadowed by ``*args`` is still found."""
+    node = extract_node("def f(y=1, *y): ...")
+    assert node.args.default_value("y").value == 1
+
+
+def test_infer_argument_sharing_vararg_name() -> None:
+    """Inferring such an argument yields ``Uninferable`` rather than crashing."""
+    node = extract_node("def f(x, *y, y: tuple[x]): ...")
+    subscript = node.args.kwonlyargs_annotations[0]
+    assert next(subscript.slice.infer()) is Uninferable
 
 
 def test_arguments_annotations():
@@ -2344,3 +2682,218 @@ def test_slice_qname() -> None:
     assert isinstance(node, nodes.Subscript)
     assert isinstance(node.slice, nodes.Slice)
     assert node.slice.qname() == "builtins.slice"
+
+
+INFERRED_VALUES = """
+import collections
+import functools
+import abc
+
+def function(): ...
+async def coroutine_function(): ...
+def generator_function():
+    yield
+async def async_generator_function():
+    yield
+
+class Class:
+    def method(self): ...
+    @classmethod
+    def class_method(cls): ...
+    @property
+    def prop(self): ...
+    def __init__(self):
+        super()  #@
+
+1  #@
+"text"  #@
+b"bytes"  #@
+...  #@
+None  #@
+[1]  #@
+(1,)  #@
+{1}  #@
+frozenset()  #@
+{1: 2}  #@
+{}.keys()  #@
+{}.values()  #@
+{}.items()  #@
+slice(1, 2)  #@
+lambda: 1  #@
+function  #@
+coroutine_function  #@
+generator_function()  #@
+async_generator_function()  #@
+Class  #@
+Class()  #@
+Class().method  #@
+Class.method  #@
+Class.class_method  #@
+Class.prop  #@
+collections  #@
+functools.partial(function)  #@
+ValueError()  #@
+int | str  #@
+abc.ABCMeta  #@
+"""
+
+
+def _inferred_values(code: str) -> list[tuple[str, SuccessfulInferenceResult]]:
+    return [
+        (node.as_string(), inferred)
+        for node in extract_node(code)
+        for inferred in node.infer()
+        if not isinstance(inferred, util.UninferableBase)
+    ]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        pytest.param(INFERRED_VALUES, id="values"),
+    ],
+)
+def test_inferred_values_are_named(code: str) -> None:
+    """Every value inference returns has a name, a qualified name and a type,
+    so that code reading them on an inferred value does not need to guard.
+    """
+    inferred_values = _inferred_values(code)
+    assert len({source for source, _ in inferred_values}) == code.count("#@")
+    for source, inferred in inferred_values:
+        assert isinstance(inferred.name, str), source
+        assert isinstance(inferred.qname(), str), source
+        assert isinstance(inferred.pytype(), str), source
+
+
+SCOPES = """
+def function(): ...
+async def coroutine_function(): ...
+class Class: ...
+lambda: 1
+(x for x in y)
+[x for x in y]
+{x for x in y}
+{x: x for x in y}
+"""
+
+
+def test_scopes_are_named() -> None:
+    """Every scope has a name and a qualified name, so that code reading them
+    on ``node.scope()`` does not need to guard.
+    """
+    scopes = list(parse(SCOPES).nodes_of_class(nodes.LocalsDictNodeNG))
+    scope_classes = {
+        node_class
+        for node_class in nodes.ALL_NODE_CLASSES
+        if isinstance(node_class, type)
+        and issubclass(node_class, nodes.LocalsDictNodeNG)
+    } - {nodes.LocalsDictNodeNG, nodes.ComprehensionScope}
+    assert {type(scope) for scope in scopes} == scope_classes
+    for scope in scopes:
+        assert isinstance(scope.name, str), scope
+        assert isinstance(scope.qname(), str), scope
+
+
+def test_slice_name() -> None:
+    """An inferred ``slice`` object has the name of its type, like other builtins."""
+    node = extract_node("slice(1, 2)")
+    inferred = next(node.infer())
+    assert isinstance(inferred, nodes.Slice)
+    assert inferred.name == "slice"
+    assert inferred.name == inferred.pytype().rsplit(".", 1)[-1]
+
+
+@pytest.mark.skipif(not PY312_PLUS, reason="Uses 3.12 type param nodes")
+@pytest.mark.parametrize(
+    "source,node_type,qname",
+    [
+        ("class Basket[T]: pass", nodes.TypeVar, "typing.TypeVar"),
+        ("def peel[**P](): pass", nodes.ParamSpec, "typing.ParamSpec"),
+        ("def peel[*Ts](): pass", nodes.TypeVarTuple, "typing.TypeVarTuple"),
+    ],
+)
+def test_type_param_qname(
+    source: str, node_type: type[nodes.NodeNG], qname: str
+) -> None:
+    """Type parameters are inferred as themselves, so they need a qname."""
+    node = extract_node(source)
+    type_param = node.type_params[0]
+    assert isinstance(type_param, node_type)
+    assert next(type_param.infer()) is type_param
+    assert type_param.qname() == qname
+    assert type_param.pytype() == qname
+
+
+@pytest.mark.skipif(not PY312_PLUS, reason="Uses 3.12 type alias nodes")
+def test_type_alias_qname() -> None:
+    """A type alias is inferred as itself, so it needs a qname."""
+    node = extract_node("type Basket = int")
+    assert isinstance(node, nodes.TypeAlias)
+    assert next(node.infer()) is node
+    assert node.qname() == "typing.TypeAliasType"
+    assert node.pytype() == "typing.TypeAliasType"
+
+
+def test_self_inferring_nodes_have_a_type() -> None:
+    """A node inferred as itself is a value, so callers ask it for its type.
+
+    Without ``qname()`` and ``pytype()`` they crash with an ``AttributeError``
+    instead, as ``FunctionDef.decoratornames()`` used to for ``@T``. Nodes are
+    found by their ``_infer`` return annotation, so this only covers the usual
+    spelling, ``Iterator[TheNodeClass]``.
+    """
+    node_classes = set()
+    to_visit = [nodes.NodeNG]
+    while to_visit:
+        for subclass in to_visit.pop().__subclasses__():
+            if subclass not in node_classes:
+                node_classes.add(subclass)
+                to_visit.append(subclass)
+
+    missing = []
+    for node_class in node_classes:
+        infer = node_class.__dict__.get("_infer")
+        if infer is None:
+            continue
+        returns = str(infer.__annotations__.get("return", ""))
+        if returns not in (f"Iterator[{node_class.__name__}]", "Iterator[Self]"):
+            continue
+        if issubclass(node_class, bases.Proxy):
+            # Proxies answer both from the class they proxy, e.g. Const.
+            continue
+        missing += [
+            f"{node_class.__name__}.{name}"
+            for name in ("qname", "pytype")
+            if not hasattr(node_class, name)
+        ]
+
+    assert not missing
+
+
+def test_chained_attribute_parent_pointer() -> None:
+    """Regression test for https://github.com/pylint-dev/astroid/issues/272.
+
+    The inner Attribute (``removed.tags``) in a chained call ``removed.tags.extend()``
+    used to have its ``.parent`` pointing to the wrong node instead of the
+    enclosing outer Attribute.
+    """
+    module = astroid.parse(textwrap.dedent("""
+            class Tags:
+                def extend(self): return 42
+            class Removed:
+                def __init__(self):
+                    self.tags = Tags()
+
+            removed = Removed()
+            removed.tags.extend()
+            """))
+    expr = module.body[-1]
+    callfunc = expr.value
+    assert isinstance(callfunc, nodes.Call)
+    outer_attr = callfunc.func
+    assert isinstance(outer_attr, nodes.Attribute)
+    assert outer_attr.attrname == "extend"
+    inner_attr = outer_attr.expr
+    assert isinstance(inner_attr, nodes.Attribute)
+    assert inner_attr.attrname == "tags"
+    assert inner_attr.parent is outer_attr

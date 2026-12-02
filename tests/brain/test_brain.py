@@ -8,6 +8,7 @@ import io
 import re
 import sys
 import unittest
+from unittest.mock import patch
 
 import pytest
 
@@ -15,7 +16,7 @@ import astroid
 from astroid import MANAGER, builder, nodes, objects, test_utils, util
 from astroid.bases import Instance
 from astroid.brain.brain_namedtuple_enum import _get_namedtuple_fields
-from astroid.const import PY312_PLUS, PY313_PLUS, PY315_PLUS
+from astroid.const import PY312_PLUS, PY313_PLUS, PY314_PLUS, PY315_PLUS
 from astroid.exceptions import (
     AttributeInferenceError,
     InferenceError,
@@ -313,10 +314,10 @@ class TypingBrain(unittest.TestCase):
            pass
         """)
         self.assertEqual(
-            [anc.name for anc in klass.ancestors()], ["X", "tuple", "object"]
+            [ancestor.name for ancestor in klass.ancestors()], ["X", "tuple", "object"]
         )
-        for anc in klass.ancestors():
-            self.assertFalse(anc.parent is None)
+        for ancestor in klass.ancestors():
+            self.assertFalse(ancestor.parent is None)
 
     def test_namedtuple_can_correctly_access_methods(self) -> None:
         klass, called = builder.extract_node("""
@@ -335,6 +336,54 @@ class TypingBrain(unittest.TestCase):
         inferred = next(called.infer())
         self.assertIsInstance(inferred, nodes.Const)
         self.assertEqual(inferred.value, 5)
+
+    def test_namedtuple_api_on_self(self) -> None:
+        """``self`` in a method has the namedtuple API and the tuple methods.
+
+        https://github.com/pylint-dev/pylint/issues/7891
+        """
+        klass, *attributes = builder.extract_node("""
+        from typing import NamedTuple
+
+        class X(NamedTuple): #@
+            a: int
+            b: str = "b"
+
+            def method(self):
+                self._asdict() #@
+                self._replace(a=1) #@
+                self._fields #@
+                self._make([1, "b"]) #@
+                type(self)._make([1, "b"]) #@
+                self._field_defaults #@
+                self.count #@
+                self.index #@
+        """)
+        asdict, replace, fields, make, type_make, field_defaults, count, index = (
+            next(attribute.infer()) for attribute in attributes
+        )
+        # pylint recognizes a typing.NamedTuple subclass by this ancestor.
+        assert [ancestor.qname() for ancestor in klass.ancestors()] == [
+            "typing.NamedTuple",
+            "builtins.tuple",
+            "builtins.object",
+        ]
+        assert isinstance(replace, astroid.Instance)
+        assert replace._proxied is klass
+        for made in (make, type_make):
+            assert isinstance(made, astroid.Instance)
+            assert made.name == "X"
+        # Instances, not ``()`` or ``{}``: the items are not known.
+        assert isinstance(asdict, astroid.Instance)
+        assert asdict.pytype() == "builtins.dict"
+        assert isinstance(fields, astroid.Instance)
+        assert fields.pytype() == "builtins.tuple"
+        assert isinstance(field_defaults, astroid.Instance)
+        assert field_defaults.pytype() == "builtins.dict"
+        for method, name in ((count, "count"), (index, "index")):
+            assert isinstance(method, astroid.BoundMethod)
+            assert method.name == name
+            assert method.parent.qname() == "builtins.tuple"
 
     def test_namedtuple_inference(self) -> None:
         klass = builder.extract_node("""
@@ -493,6 +542,36 @@ class TypingBrain(unittest.TestCase):
         attr_def = class_def_attr.getattr("bar")[0]
         attr = next(attr_def.infer())
         self.assertEqual(attr.value, "bar")
+
+    def test_namedtuple_class_form_assignment_targets(self):
+        """An assignment in the body may not bind a single plain name.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/3190
+        """
+        attribute, subscript, unpacking = builder.extract_node("""
+        from typing import NamedTuple
+
+        class Attribute(NamedTuple):
+            cat.color = "black"
+
+        class Subscript(NamedTuple):
+            basket[0] = "apple"
+
+        class Unpacking(NamedTuple):
+            apple, banana = "red", "yellow"
+
+        Attribute()  #@
+        Subscript()  #@
+        Unpacking()  #@
+        """)
+        # Inference must not raise ``AttributeError`` or ``KeyError``.
+        for node in (attribute, subscript, unpacking):
+            self.assertIsInstance(next(node.infer()), astroid.Instance)
+
+        # The names bound by unpacking are still class attributes.
+        inferred = next(unpacking.infer())
+        for name, value in (("apple", "red"), ("banana", "yellow")):
+            self.assertEqual(next(inferred.getattr(name)[0].infer()).value, value)
 
     def test_tuple_type(self):
         node = builder.extract_node("""
@@ -654,6 +733,17 @@ class TypingBrain(unittest.TestCase):
 
         # Test TypedDict instance is callable
         assert next(code[1].infer()).callable() is True
+
+    def test_typed_dict_required_and_optional_keys(self):
+        """TypedDict subclasses expose ``__required_keys__`` and ``__optional_keys__``."""
+        cls = builder.extract_node("""
+        from typing import TypedDict
+
+        class CustomTD(TypedDict):  #@
+            var: int
+        """)
+        for attr in ("__required_keys__", "__optional_keys__"):
+            assert cls.getattr(attr), f"{cls.name}.{attr} not found"
 
     def test_typing_alias_type(self):
         """
@@ -1021,6 +1111,20 @@ class RandomSampleTest(unittest.TestCase):
         assert isinstance(inferred.elts[0], nodes.Module)
         assert inferred.elts[0].name == "gc"
 
+    def test_no_crash_on_instance_element(self) -> None:
+        """Test that random.sample does not crash when an element is not a source node.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/3310
+        """
+        node = astroid.extract_node("""
+        from random import sample
+        sample(list({list(None)}) * 1, 1)  #@
+        """)
+        inferred = next(node.infer())
+        assert isinstance(inferred, nodes.List)
+        assert len(inferred.elts) == 1
+        assert isinstance(inferred.elts[0], Instance)
+
 
 class SubprocessTest(unittest.TestCase):
     """Test subprocess brain"""
@@ -1115,6 +1219,31 @@ class TestIsinstanceInference:
     def test_isinstance_tuple_argument(self) -> None:
         """obj just has to be an instance of ANY class/type on the right"""
         assert _get_result("isinstance(1, (str, int))") == "True"
+
+    def test_isinstance_pep604_union_true(self) -> None:
+        """PEP 604 unions behave like the tuple of their members"""
+        assert _get_result("isinstance(1, int | str)") == "True"
+
+    def test_isinstance_pep604_union_false(self) -> None:
+        assert _get_result("isinstance(1.5, int | str)") == "False"
+
+    def test_isinstance_pep604_union_chained_true(self) -> None:
+        """Chained unions are flattened during inference"""
+        assert _get_result("isinstance('a', int | str | bytes)") == "True"
+
+    def test_isinstance_pep604_union_with_none_true(self) -> None:
+        """The None member of a union is matched against NoneType"""
+        assert _get_result("isinstance(None, int | None)") == "True"
+
+    def test_isinstance_pep604_union_with_none_false(self) -> None:
+        assert _get_result("isinstance('a', int | None)") == "False"
+
+    def test_isinstance_tuple_with_pep604_union_true(self) -> None:
+        """Unions nested in a tuple classinfo behave like tuples of types"""
+        assert _get_result("isinstance(1, (int | str, bytes))") == "True"
+
+    def test_isinstance_tuple_with_pep604_union_false(self) -> None:
+        assert _get_result("isinstance(1, (float | complex, bytes))") == "False"
 
     def test_isinstance_type_false2(self) -> None:
         assert _get_result("""
@@ -1212,6 +1341,17 @@ class TestIssubclassBrain:
     def test_isinstance_tuple_argument(self) -> None:
         """obj just has to be a subclass of ANY class/type on the right"""
         assert _get_result("issubclass(int, (str, int))") == "True"
+
+    def test_issubclass_pep604_union_true(self) -> None:
+        """PEP 604 unions behave like the tuple of their members"""
+        assert _get_result("issubclass(bool, int | str)") == "True"
+
+    def test_issubclass_pep604_union_false(self) -> None:
+        assert _get_result("issubclass(float, int | str)") == "False"
+
+    def test_issubclass_pep604_union_with_none_true(self) -> None:
+        """The None member of a union is matched against NoneType"""
+        assert _get_result("issubclass(type(None), int | None)") == "True"
 
     def test_isinstance_object_true2(self) -> None:
         assert _get_result("""
@@ -1327,6 +1467,16 @@ class TestLenBuiltinInference:
             def __len__(self):
                 return 57
         len(F)
+        """)
+        with pytest.raises(InferenceError):
+            next(node.infer())
+
+    def test_len_object_dunder_len_not_callable(self) -> None:
+        node = astroid.extract_node("""
+        import os
+        class F:
+            __len__ = os
+        len(F())
         """)
         with pytest.raises(InferenceError):
             next(node.infer())
@@ -1531,6 +1681,8 @@ def test_infer_dict_from_keys() -> None:
     dict.fromkeys(some_other_value) #@
     dict.fromkeys([Unknown(), Unknown()]) #@
     dict.fromkeys([Unknown(), Unknown()]) #@
+    dict.fromkeys({(1, 2): 3}) #@
+    dict.fromkeys(1) #@
     """)
     for node in good_nodes:
         inferred = next(node.infer())
@@ -1585,6 +1737,32 @@ def test_infer_dict_from_keys() -> None:
         assert all(isinstance(elem, nodes.Const) for elem in itered)
         actual_values = [elem.value for elem in itered]
         assert sorted(actual_values) == ["a", "b", "c"]
+
+
+def test_container_transform_oversized_str_declines() -> None:
+    """list/set/tuple/frozenset must not build one Const per character for a
+    str/bytes constant longer than the cap."""
+    with patch("astroid.brain.brain_builtin_inference._MAX_INFERABLE_STR_LEN", 4):
+        for builtin in ("list", "set", "tuple", "frozenset"):
+            node = astroid.extract_node(f'{builtin}("abcdef")')
+            inferred = next(node.infer())
+            assert isinstance(inferred, Instance)
+
+    # Small strings still infer their exact contents.
+    node = astroid.extract_node('list("abc")')
+    inferred = next(node.infer())
+    assert isinstance(inferred, nodes.List)
+    assert [elem.value for elem in inferred.elts] == ["a", "b", "c"]
+
+
+def test_infer_dict_fromkeys_oversized_str_declines() -> None:
+    """dict.fromkeys must not build one key per character for a str/bytes
+    constant longer than the cap."""
+    with patch("astroid.brain.brain_builtin_inference._MAX_INFERABLE_STR_LEN", 4):
+        node = astroid.extract_node('dict.fromkeys("abcdef")')
+        inferred = next(node.infer())
+        assert isinstance(inferred, nodes.Dict)
+        assert inferred.items == []
 
 
 def test_infer_dict_from_keys_deduplicates() -> None:
@@ -1653,6 +1831,144 @@ class TestFunctoolsPartial:
         inferred_result = next(result.infer())
         assert isinstance(inferred_result, nodes.Const)
         assert inferred_result.value == 1
+
+    @staticmethod
+    def test_partial_class_attribute_binding() -> None:
+        """Instance access to a partial class attribute binds only on Python 3.14.
+
+        Before 3.14, ``functools.partial`` has no binding behaviour (3.13 defines
+        ``__get__`` but warns and returns the same partial), so accessing it
+        through an instance must not bind ``self``.
+
+        Reproduces https://github.com/pylint-dev/pylint/issues/2271.
+        """
+        ast_nodes = astroid.extract_node("""
+        from functools import partial
+
+        def func(x, y):
+            return x + y
+
+        class A:
+            bar = partial(func, 1)
+
+            def __init__(self):
+                self.instance_bar = partial(func, 1)
+
+            @classmethod
+            def setup(cls):
+                cls.set_bar = partial(func, 1)
+
+        class B(A):
+            pass
+
+        A().bar #@
+        A.bar #@
+        B().bar #@
+        A().instance_bar #@
+        A().bar(2) #@
+        A().set_bar #@
+        A.bar(2) #@
+        """)
+        instance, klass, inherited, instance_attr, call, set_bar, class_call = ast_nodes
+
+        for node in (instance, inherited):
+            inferred = next(node.infer())
+            if PY314_PLUS:
+                assert isinstance(inferred, astroid.BoundMethod)
+                assert isinstance(inferred._proxied._proxied, objects.PartialFunction)
+                # 3.14 runtime binds ``self`` on instance access; call checkers
+                # must see the implicit argument.
+                assert inferred.implicit_parameters() == 1
+            else:
+                assert isinstance(inferred, objects.PartialFunction)
+                # No implicit ``self`` argument for the call checkers.
+                assert inferred.implicit_parameters() == 0
+
+        inferred = next(klass.infer())
+        if PY314_PLUS:
+            assert isinstance(inferred, astroid.UnboundMethod)
+            assert not isinstance(inferred, astroid.BoundMethod)
+            # Class access never passes an implicit ``self`` on any version.
+            assert inferred.implicit_parameters() == 0
+        else:
+            assert isinstance(inferred, objects.PartialFunction)
+            assert inferred.implicit_parameters() == 0
+
+        # An attribute assigned on the instance is never bound on any version.
+        inferred = next(instance_attr.infer())
+        assert isinstance(inferred, objects.PartialFunction)
+        assert inferred.implicit_parameters() == 0
+
+        # Assigned on the class from a classmethod: same descriptor rules.
+        inferred = next(set_bar.infer())
+        if PY314_PLUS:
+            assert isinstance(inferred, astroid.BoundMethod)
+        else:
+            assert isinstance(inferred, objects.PartialFunction)
+
+        if not PY314_PLUS:
+            inferred_call = next(call.infer())
+            assert isinstance(inferred_call, nodes.Const)
+            assert inferred_call.value == 3
+
+        # Calling through the class is unbound on every version: ``A.bar(2)``
+        # must keep its value-equivalent call semantics even on 3.14, where the
+        # class-access proxy is ``UnboundMethod`` (runtime returns the partial).
+        inferred_class_call = next(class_call.infer())
+        assert isinstance(inferred_class_call, nodes.Const)
+        assert inferred_class_call.value == 3
+
+    @staticmethod
+    def test_staticmethod_partial_class_attribute_unchanged() -> None:
+        """``staticmethod(partial(...))`` inference is unchanged by the fix.
+
+        TODO: astroid cannot infer through ``staticmethod(partial(...))`` yet
+        and yields ``Uninferable``. Check the inferred partial once it can.
+        """
+        node = astroid.extract_node("""
+        from functools import partial
+
+        def func(x, y):
+            return (x, y)
+
+        class A:
+            bar = staticmethod(partial(func, 1))
+
+        A().bar #@
+        """)
+        inferred = next(node.infer())
+        assert inferred is util.Uninferable
+
+    @staticmethod
+    def test_partial_class_attribute_explicit_get() -> None:
+        """An explicit ``__get__`` on a partial still infers a bound method.
+
+        Guards the descriptor path of
+        https://github.com/pylint-dev/astroid/issues/3090. astroid binds here on
+        every Python version and leaves the bound ``self`` out of call results,
+        while the runtime only binds on 3.14: a known limitation.
+        """
+        ast_nodes = astroid.extract_node("""
+        from functools import partial
+
+        def func(x, y):
+            return x + y
+
+        class A:
+            bar = partial(func, 1)
+
+        A.bar.__get__(A(), A) #@
+        A.bar.__get__(A(), A)(2) #@
+        """)
+        bound, call = ast_nodes
+
+        inferred_bound = next(bound.infer())
+        assert isinstance(inferred_bound, astroid.BoundMethod)
+
+        # No crash, one result; the value is not asserted because astroid
+        # omits the bound ``self`` from call results (see docstring).
+        inferred_call = next(call.infer())
+        assert inferred_call is not util.Uninferable
 
     def test_invalid_functools_partial_calls(self) -> None:
         ast_nodes = astroid.extract_node("""

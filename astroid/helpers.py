@@ -18,7 +18,7 @@ from astroid.exceptions import (
     _NonDeducibleTypeHierarchy,
 )
 from astroid.nodes import scoped_nodes
-from astroid.typing import InferenceResult
+from astroid.typing import InferenceResult, SuccessfulInferenceResult
 from astroid.util import safe_infer
 
 
@@ -109,11 +109,34 @@ def _object_type_is_subclass(
     ):
         return util.Uninferable
 
-    # Instances are not types
-    class_seq = [
-        item if not isinstance(item, bases.Instance) else util.Uninferable
-        for item in class_or_seq
-    ]
+    def _union_members(members: list[InferenceResult]) -> Generator[InferenceResult]:
+        """Yield the members of any PEP 604 unions, e.g. "int | str".
+
+        A union matches when any of its members matches, like a tuple of
+        types: ``isinstance(x, int | str)`` is equivalent to
+        ``isinstance(x, (int, str))``.
+        """
+        for member in members:
+            if isinstance(member, bases.UnionType):
+                yield from _union_members([member.left, member.right])
+            elif isinstance(member, nodes.Const) and member.value is None:
+                # The None member of a union, e.g. "int | None", is
+                # represented by a Const node. It matches NoneType.
+                yield object_type(member, context)
+            else:
+                yield member
+
+    # Instances are not types, but PEP 604 unions, represented by
+    # bases.UnionType, are a special kind of instance that stands for
+    # several types.
+    class_seq = []
+    for item in class_or_seq:
+        if isinstance(item, bases.UnionType):
+            class_seq.extend(_union_members([item]))
+        elif isinstance(item, bases.Instance):
+            class_seq.append(util.Uninferable)
+        else:
+            class_seq.append(item)
     # strict compatibility with issubclass
     # issubclass(type, (object, 1)) evaluates to true
     # issubclass(object, (1, type)) raises TypeError
@@ -187,6 +210,11 @@ def class_or_tuple_to_container(
 
 def has_known_bases(klass, context: InferenceContext | None = None) -> bool:
     """Return whether all base classes of a class could be inferred."""
+    if not isinstance(klass, scoped_nodes.ClassDef):
+        # Not a class, so it has no bases at all. This happens for the type of a
+        # class whose metaclass is not a class either, as in
+        # ``class C(metaclass=sum)``, whose type is the ``sum`` function.
+        return False
     try:
         return klass._all_bases_known
     except AttributeError:
@@ -249,10 +277,11 @@ def class_instance_as_index(node: bases.Instance) -> nodes.Const | None:
     return None
 
 
-def object_len(node, context: InferenceContext | None = None):
+def object_len(
+    node: SuccessfulInferenceResult, context: InferenceContext | None = None
+) -> int:
     """Infer length of given node object.
 
-    :param Union[nodes.ClassDef, nodes.Instance] node:
     :param node: Node to infer length of
 
     :raises AstroidTypeError: If an invalid node is returned
@@ -260,7 +289,7 @@ def object_len(node, context: InferenceContext | None = None):
     :raises InferenceError: If the given node cannot be inferred
         or if multiple nodes are inferred or if the code executed in python
         would result in a infinite recursive check for length
-    :rtype int: Integer length of node
+    :returns: Integer length of node
     """
     # pylint: disable=import-outside-toplevel; circular import
     from astroid.objects import FrozenSet
@@ -306,6 +335,19 @@ def object_len(node, context: InferenceContext | None = None):
             f"object of type '{node_type.pytype()}' has no len()"
         ) from e
 
+    if not isinstance(
+        len_call,
+        (
+            util.UninferableBase,
+            bases.Proxy,
+            nodes.Lambda,
+            nodes.FunctionDef,
+            nodes.ClassDef,
+        ),
+    ):
+        raise AstroidTypeError(
+            f"'__len__' of type '{node_type.pytype()}' is not callable"
+        )
     inferred = len_call.infer_call_result(node, context)
     if isinstance(inferred, util.UninferableBase):
         raise InferenceError(node=node, context=context)

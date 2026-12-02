@@ -29,6 +29,7 @@ from astroid.exceptions import (
 )
 from astroid.inference_tip import inference_tip
 from astroid.manager import AstroidManager
+from astroid.protocols import infer_instance_from_annotation
 from astroid.typing import InferenceResult
 from astroid.util import Uninferable, UninferableBase, safe_infer
 
@@ -59,7 +60,7 @@ def is_decorated_with_dataclass(
     )
 
 
-def dataclass_transform(node: nodes.ClassDef) -> nodes.ClassDef | None:
+def dataclass_transform(node: nodes.ClassDef) -> nodes.ClassDef:
     """Rewrite a dataclass to be easily understood by pylint."""
     node.is_dataclass = True
 
@@ -75,7 +76,7 @@ def dataclass_transform(node: nodes.ClassDef) -> nodes.ClassDef | None:
         node.instance_attrs[name] = [rhs_node]
 
     if not _check_generate_dataclass_init(node):
-        return None
+        return node
 
     kw_only_decorated = False
     if node.decorators.nodes:
@@ -103,7 +104,7 @@ def dataclass_transform(node: nodes.ClassDef) -> nodes.ClassDef | None:
         node.locals["__init__"] = [init_node]
 
         root = node.root()
-        if DEFAULT_FACTORY not in root.locals:
+        if DEFAULT_FACTORY in init_str and DEFAULT_FACTORY not in root.locals:
             new_assign = parse(f"{DEFAULT_FACTORY} = object()").body[0]
             new_assign.parent = root
             root.locals[DEFAULT_FACTORY] = [new_assign.targets[0]]
@@ -188,8 +189,14 @@ def _find_arguments_from_base_classes(
         if not base.is_dataclass:
             continue
         try:
-            base_init: nodes.FunctionDef = base.locals["__init__"][0]
+            base_init = base.locals["__init__"][0]
         except KeyError:
+            continue
+
+        # A base can bind "__init__" to something that is not a function, for
+        # example by annotating it as a field: "__init__: int". There are no
+        # arguments to inherit from such a base.
+        if not isinstance(base_init, nodes.FunctionDef):
             continue
 
         pos_only, kw_only = base_init.args._get_arguments_data()
@@ -271,7 +278,7 @@ def _generate_dataclass_init(
     for assign in assigns:
         name, annotation, value = assign.target.name, assign.annotation, assign.value
 
-        # Check whether this assign is overriden by a property assignment
+        # Check whether this assign is overridden by a property assignment
         property_node: nodes.FunctionDef | None = None
         for additional_assign in node.locals[name]:
             if not isinstance(additional_assign, nodes.FunctionDef):
@@ -340,7 +347,7 @@ def _generate_dataclass_init(
             except (InferenceError, StopIteration):
                 pass
         else:
-            # Even with `init=False` the default value still can be propogated to
+            # Even with `init=False` the default value still can be propagated to
             # later assignments. Creating weird signatures like:
             # (self, a: str = 1) -> None
             previous_default = _get_previous_field_default(node, name)
@@ -388,9 +395,9 @@ def _generate_dataclass_init(
         prev_pos_only_store, prev_kw_only_store
     )
 
-    # Construct the new init method paramter string
+    # Construct the new init method parameter string
     # First we do the positional only parameters, making sure to add the
-    # the self parameter and the comma to allow adding keyword only parameters
+    # self parameter and the comma to allow adding keyword only parameters
     params_string = "" if "self" in prev_pos_only else "self, "
     params_string += prev_pos_only + ", ".join(params)
     if not params_string.endswith(", "):
@@ -423,7 +430,7 @@ def infer_dataclass_attribute(
     if value is not None:
         yield from value.infer(context=ctx)
     if annotation is not None:
-        yield from _infer_instance_from_annotation(annotation, ctx=ctx)
+        yield from infer_instance_from_annotation(annotation, ctx=ctx)
     else:
         yield Uninferable
 
@@ -527,6 +534,49 @@ def _looks_like_dataclasses(node: nodes.Module) -> bool:
     return node.qname() == "dataclasses"
 
 
+def _looks_like_dataclasses_replace(node: nodes.Call) -> bool:
+    """Return True if node calls dataclasses.replace.
+
+    Matches both ``dataclasses.replace(...)`` and the bare-name form
+    ``from dataclasses import replace; replace(...)``.
+    """
+    func: nodes.NodeNG = node.func
+    if isinstance(func, nodes.Attribute) and func.attrname == "replace":
+        target = safe_infer(func.expr)
+        if isinstance(target, nodes.Module):
+            return _looks_like_dataclasses(target)
+    elif isinstance(func, nodes.Name) and func.name == "replace":
+        target = safe_infer(func)
+        if isinstance(target, nodes.FunctionDef):
+            return target.root().name == "dataclasses"
+    return False
+
+
+def infer_dataclasses_replace(
+    node: nodes.Call, ctx: context.InferenceContext | None = None
+) -> Iterator[InferenceResult]:
+    """Infer ``dataclasses.replace(obj, ...)`` as an instance of obj's type.
+
+    Bypasses the stdlib body of ``replace()`` / ``_replace()``, which trips
+    over subscripted generic bases in the metaclass-resolution chain.
+    """
+    if not node.args:
+        raise UseInferenceDefault
+    inferred_obj = safe_infer(node.args[0], context=ctx)
+    if isinstance(inferred_obj, UninferableBase) or inferred_obj is None:
+        yield Uninferable
+        return
+    if isinstance(inferred_obj, bases.Instance):
+        yield inferred_obj._proxied.instantiate_class()
+        return
+    if isinstance(inferred_obj, nodes.ClassDef):
+        # replace() must be called on a dataclass instance; passing the class
+        # itself raises TypeError at runtime, so there is nothing to infer.
+        yield Uninferable
+        return
+    raise UseInferenceDefault
+
+
 def _resolve_private_replace_to_public(node: nodes.Module) -> None:
     """In python/cpython@6f3c138, a _replace() method was extracted from
     replace(), and this indirection made replace() uninferable."""
@@ -604,45 +654,6 @@ def _is_init_var(node: nodes.NodeNG) -> bool:
     return getattr(inferred, "name", "") == "InitVar"
 
 
-# Allowed typing classes for which we support inferring instances
-_INFERABLE_TYPING_TYPES = frozenset(
-    (
-        "Dict",
-        "FrozenSet",
-        "List",
-        "Set",
-        "Tuple",
-    )
-)
-
-
-def _infer_instance_from_annotation(
-    node: nodes.NodeNG, ctx: context.InferenceContext | None = None
-) -> Iterator[UninferableBase | bases.Instance]:
-    """Infer an instance corresponding to the type annotation represented by node.
-
-    Currently has limited support for the typing module.
-    """
-    klass = None
-    try:
-        klass = next(node.infer(context=ctx))
-    except (InferenceError, StopIteration):
-        yield Uninferable
-    if not isinstance(klass, nodes.ClassDef):
-        yield Uninferable
-    elif klass.root().name in {
-        "typing",
-        "_collections_abc",
-        "",
-    }:  # "" because of synthetic nodes in brain_typing.py
-        if klass.name in _INFERABLE_TYPING_TYPES:
-            yield klass.instantiate_class()
-        else:
-            yield Uninferable
-    else:
-        yield klass.instantiate_class()
-
-
 def register(manager: AstroidManager) -> None:
     if PY313_PLUS:
         manager.register_transform(
@@ -665,4 +676,10 @@ def register(manager: AstroidManager) -> None:
         nodes.Unknown,
         inference_tip(infer_dataclass_attribute, raise_on_overwrite=True),
         _looks_like_dataclass_attribute,
+    )
+
+    manager.register_transform(
+        nodes.Call,
+        inference_tip(infer_dataclasses_replace, raise_on_overwrite=True),
+        _looks_like_dataclasses_replace,
     )

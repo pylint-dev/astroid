@@ -99,6 +99,75 @@ for _KEY, _IMPL in list(BIN_OP_IMPL.items()):
     BIN_OP_IMPL[_KEY + "="] = _IMPL
 
 
+# Size above which inference does not build a str, bytes, int, list or tuple
+# (from *, +, << or %), and yields Uninferable instead. Tests lower it to
+# exercise the guards with small values, so it is read when inferring.
+# _old_style_format_too_large assumes it is below 1e9.
+_MAX_INFERRED_SIZE = 1e8
+
+
+def _old_style_format_too_large(template: str | bytes, values: object) -> bool:
+    """Whether ``template % values`` would exceed ``_MAX_INFERRED_SIZE``.
+
+    Walks the conversion specifiers the way CPython parses them, resolving
+    ``*`` width/precision fields from the positional arguments.
+    """
+    if isinstance(template, bytes):
+        template = template.decode("latin-1")
+    if isinstance(values, dict):
+        args: tuple[object, ...] = ()
+    elif isinstance(values, tuple):
+        args = values
+    else:
+        args = (values,)
+    index = 0  # next positional argument
+    i, end = 0, len(template)
+    while i < end:
+        if template[i] != "%":
+            i += 1
+            continue
+        i += 1
+        if i < end and template[i] == "(":
+            # Skip the mapping key, counting nested parentheses like CPython.
+            depth, i = 1, i + 1
+            while i < end and depth:
+                if template[i] == "(":
+                    depth += 1
+                elif template[i] == ")":
+                    depth -= 1
+                i += 1
+        while i < end and template[i] in "#0- +":
+            i += 1
+        for dot in ("", "."):  # width, then precision
+            if dot:
+                if i >= end or template[i] != ".":
+                    break
+                i += 1
+            if i < end and template[i] == "*":
+                i += 1
+                if index < len(args):
+                    star = args[index]
+                    index += 1
+                    # A negative width means left-justify with that magnitude.
+                    if isinstance(star, int) and abs(star) > _MAX_INFERRED_SIZE:
+                        return True
+            else:
+                start = i
+                while i < end and "0" <= template[i] <= "9":
+                    i += 1
+                digits = template[start:i]
+                # len > 9 already exceeds the cap and avoids int() choking.
+                if digits and (len(digits) > 9 or int(digits) > _MAX_INFERRED_SIZE):
+                    return True
+        while i < end and template[i] in "hlL":
+            i += 1
+        if i < end:
+            if template[i] != "%":
+                index += 1  # the conversion itself consumes an argument
+            i += 1
+    return False
+
+
 @decorators.yes_if_nothing_inferred
 def const_infer_binary_op(
     self: nodes.Const,
@@ -128,7 +197,7 @@ def const_infer_binary_op(
             if (
                 isinstance(sequence, (str, bytes))
                 and isinstance(count, int)
-                and len(sequence) * count > 1e8
+                and len(sequence) * count > _MAX_INFERRED_SIZE
             ):
                 yield util.Uninferable
                 return
@@ -138,7 +207,25 @@ def const_infer_binary_op(
             operator == "<<"
             and isinstance(self.value, int)
             and isinstance(other.value, int)
-            and other.value > 1e8
+            and other.value > _MAX_INFERRED_SIZE
+        ):
+            yield util.Uninferable
+            return
+        # Don't materialize an overly large str/bytes concatenation.
+        if (
+            operator == "+"
+            and isinstance(self.value, (str, bytes))
+            and isinstance(other.value, type(self.value))
+            and len(self.value) + len(other.value) > _MAX_INFERRED_SIZE
+        ):
+            yield util.Uninferable
+            return
+        # An oversized width or precision ("%1000000000d" % 1) would
+        # materialize the whole interpolation, like the repetition above.
+        if (
+            operator in {"%", "%="}
+            and isinstance(self.value, (str, bytes))
+            and _old_style_format_too_large(self.value, other.value)
         ):
             yield util.Uninferable
             return
@@ -170,7 +257,7 @@ def _multiply_seq_by_int(
     if not (value > 0 and self.elts):
         node.elts = []
         return node
-    if len(self.elts) * value > 1e8:
+    if len(self.elts) * value > _MAX_INFERRED_SIZE:
         node.elts = [util.Uninferable]
         return node
     filtered_elts = (
@@ -182,18 +269,15 @@ def _multiply_seq_by_int(
     return node
 
 
-def _filter_uninferable_nodes(
+def _infer_sequence_elements(
     elts: Sequence[InferenceResult], context: InferenceContext
 ) -> Iterator[SuccessfulInferenceResult]:
     for elt in elts:
-        if isinstance(elt, util.UninferableBase):
+        inferred = util.safe_infer(elt, context)
+        if inferred is None or isinstance(inferred, util.UninferableBase):
             yield node_classes.UNATTACHED_UNKNOWN
         else:
-            for inferred in elt.infer(context):
-                if not isinstance(inferred, util.UninferableBase):
-                    yield inferred
-                else:
-                    yield node_classes.UNATTACHED_UNKNOWN
+            yield inferred
 
 
 @decorators.yes_if_nothing_inferred
@@ -216,12 +300,21 @@ def tl_infer_binary_op(
     # For tuples and list the boundnode is no longer the tuple or list instance
     context.boundnode = None
     not_implemented = nodes.Const(NotImplemented)
-    if isinstance(other, self.__class__) and operator == "+":
+    # "+=" only reaches here for lists: tuples have no __iadd__, so the
+    # augmented flow falls back to "+" for them. list.__iadd__ accepts a
+    # tuple, unlike list.__add__.
+    if (isinstance(other, self.__class__) and operator == "+") or (
+        isinstance(other, (nodes.List, nodes.Tuple)) and operator == "+="
+    ):
+        # Don't build (and infer every element of) an overly large sequence.
+        if len(self.elts) + len(other.elts) > _MAX_INFERRED_SIZE:
+            yield util.Uninferable
+            return
         node = self.__class__(parent=opnode)
         node.elts = list(
             itertools.chain(
-                _filter_uninferable_nodes(self.elts, context),
-                _filter_uninferable_nodes(other.elts, context),
+                _infer_sequence_elements(self.elts, context),
+                _infer_sequence_elements(other.elts, context),
             )
         )
         yield node
@@ -401,7 +494,11 @@ def _arguments_infer_argname(
             and context.boundnode
             and isinstance(context.boundnode, bases.Instance)
         ):
-            cls = context.boundnode._proxied
+            bound_cls = context.boundnode._proxied
+            if not isinstance(cls, nodes.ClassDef) or bound_cls.is_subtype_of(
+                cls.qname()
+            ):
+                cls = bound_cls
         if is_metaclass or functype == "classmethod":
             yield cls
             return
@@ -474,11 +571,19 @@ def arguments_assigned_stmts(
 
 @decorators.raise_if_nothing_inferred
 def assign_assigned_stmts(
-    self: nodes.AugAssign | nodes.Assign | nodes.AnnAssign | nodes.TypeAlias,
+    self: nodes.AugAssign | nodes.Assign | nodes.AnnAssign,
     node: node_classes.AssignedStmtsPossibleNode = None,
     context: InferenceContext | None = None,
     assign_path: list[int] | None = None,
 ) -> Any:
+    if (
+        not assign_path
+        and isinstance(self, nodes.Assign)
+        and self.type_annotation is not None
+        and _is_stub_ellipsis_assign(self)
+    ):
+        yield from infer_instance_from_annotation(self.type_annotation, ctx=context)
+        return None
     if not assign_path:
         yield self.value
         return None
@@ -494,17 +599,143 @@ def assign_assigned_stmts(
     }
 
 
+@decorators.raise_if_nothing_inferred
+def type_alias_assigned_stmts(
+    self: nodes.TypeAlias,
+    node: node_classes.AssignedStmtsPossibleNode = None,
+    context: InferenceContext | None = None,
+    assign_path: list[int] | None = None,
+) -> Any:
+    """The name of a ``type`` statement is bound to a ``typing.TypeAliasType``,
+    not to the aliased value.
+    """
+    # pylint: disable-next=stop-iteration-return
+    alias_type = next(node_classes.unpack_infer(extract_node("""
+from typing import TypeAliasType
+TypeAliasType
+""")))
+    yield alias_type.instantiate_class()
+    return {
+        "node": self,
+        "unknown": node,
+        "assign_path": assign_path,
+        "context": context,
+    }
+
+
 def assign_annassigned_stmts(
     self: nodes.AnnAssign,
     node: node_classes.AssignedStmtsPossibleNode = None,
     context: InferenceContext | None = None,
     assign_path: list[int] | None = None,
 ) -> Any:
+    if (
+        not assign_path
+        and self.annotation is not None
+        and (
+            _is_stub_ellipsis_assign(self)
+            or (self.value is None and _is_stub_node(self))
+        )
+    ):
+        yield from infer_instance_from_annotation(self.annotation, ctx=context)
+        return
     for inferred in assign_assigned_stmts(self, node, context, assign_path):
         if inferred is None:
             yield util.Uninferable
         else:
             yield inferred
+
+
+_TYPING_WRAPPERS = frozenset(
+    (
+        "typing.ClassVar",
+        "typing.Final",
+        "typing.Annotated",
+        "typing_extensions.ClassVar",
+        "typing_extensions.Final",
+        "typing_extensions.Annotated",
+    )
+)
+_ANNOTATED_WRAPPERS = frozenset(("typing.Annotated", "typing_extensions.Annotated"))
+
+_INFERABLE_TYPING_TYPES = frozenset(("Dict", "FrozenSet", "List", "Set", "Tuple"))
+
+
+def _is_stub_ellipsis_assign(node: nodes.Assign | nodes.AnnAssign) -> bool:
+    """Check if an assignment uses an ellipsis placeholder in a stub."""
+    return (
+        _is_stub_node(node)
+        and isinstance(node.value, node_classes.Const)
+        and node.value.value is ...
+    )
+
+
+def _is_stub_node(node: nodes.NodeNG) -> bool:
+    """Check if a node belongs to a stub module."""
+    root = node.root()
+    return isinstance(root, nodes.Module) and root.is_stub
+
+
+def _unwrap_typing_wrapper(node: nodes.NodeNG) -> nodes.NodeNG:
+    """Strip ClassVar/Final/Annotated wrappers from an annotation node."""
+    while isinstance(node, nodes.Subscript):
+        try:
+            wrapper = next(node.value.infer())
+        except (InferenceError, StopIteration):
+            break
+        wrapper_qname = wrapper.qname()
+        if wrapper_qname not in _TYPING_WRAPPERS:
+            break
+        if wrapper_qname in _ANNOTATED_WRAPPERS and isinstance(node.slice, nodes.Tuple):
+            node = node.slice.elts[0]
+        else:
+            node = node.slice
+    return node
+
+
+def _resolve_forward_ref(node: nodes.Const) -> nodes.ClassDef | None:
+    """Resolve a string annotation (forward reference) to its ClassDef."""
+    _, stmts = node.frame().lookup(node.value)
+    if stmts and isinstance(stmts[0], nodes.ClassDef):
+        return stmts[0]
+    return None
+
+
+def infer_instance_from_annotation(
+    node: nodes.NodeNG, ctx: InferenceContext | None = None
+) -> Iterator[InferenceResult]:
+    """Infer an instance corresponding to the type annotation represented by node."""
+    node = _unwrap_typing_wrapper(node)
+    klass = None
+    if isinstance(node, nodes.Const) and isinstance(node.value, str):
+        klass = _resolve_forward_ref(node)
+        if klass is None:
+            yield util.Uninferable
+            return
+    else:
+        try:
+            klass = next(node.infer(context=ctx))
+        except (InferenceError, StopIteration):
+            yield util.Uninferable
+            return
+    if isinstance(klass, nodes.Const) and klass.value is None:
+        yield klass
+        return
+    if not isinstance(klass, nodes.ClassDef):
+        yield util.Uninferable
+        return
+    klass_root = klass.root()
+    if klass_root.name in {"typing", "_collections_abc"} or (
+        # Distinguish synthetic typing modules from unnamed user modules
+        not klass_root.name
+        and klass_root is not node.root()
+    ):
+        if klass.name in _INFERABLE_TYPING_TYPES:
+            yield klass.instantiate_class()
+        else:
+            yield util.Uninferable
+    else:
+        yield klass.instantiate_class()
 
 
 def _resolve_assignment_parts(parts, assign_path, context):
@@ -911,13 +1142,22 @@ def starred_assigned_stmts(  # noqa: C901
                 else:
                     found_element = element
 
+            # Only a lookup chain applied to completion ends with the slice
+            # lookup, which extracts a list. Breaking out of the loop early
+            # leaves the last intermediate element instead (or nothing, when
+            # the first lookup fails), which says nothing about the starred
+            # values.
+            if not isinstance(found_element, list):
+                yield util.Uninferable
+                return
+
             unpacked = nodes.List(
                 ctx=Context.Store,
                 parent=self,
                 lineno=self.lineno,
                 col_offset=self.col_offset,
             )
-            unpacked.postinit(elts=found_element or [])
+            unpacked.postinit(elts=found_element)
             yield unpacked
             return
 

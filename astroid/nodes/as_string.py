@@ -32,14 +32,28 @@ class AsStringVisitor:
         """Makes this visitor behave as a simple function"""
         return node.accept(self).replace(DOC_NEWLINE, "\n")
 
+    def _docstring(self, value: str) -> str:
+        """Render a docstring as a literal that reparses to the same text.
+
+        Emit it verbatim in triple quotes, but fall back to ``repr`` when the
+        text could terminate or escape the literal, so it round-trips.
+        """
+        if (
+            '"""' not in value
+            and not value.endswith('"')
+            and "\\" not in value
+            and "\0" not in value
+            and "\r" not in value
+        ):
+            return '"""{}"""'.format(value.replace("\n", DOC_NEWLINE))
+        return repr(value)
+
     def _docs_dedent(self, doc_node: nodes.Const | None) -> str:
         """Stop newlines in docs being indented by self._stmt_list"""
         if not doc_node:
             return ""
 
-        return '\n{}"""{}"""'.format(
-            self.indent, doc_node.value.replace("\n", DOC_NEWLINE)
-        )
+        return "\n" + self.indent + self._docstring(doc_node.value)
 
     def _stmt_list(self, stmts: list, indent: bool = True) -> str:
         """return a list of nodes to string"""
@@ -203,7 +217,12 @@ class AsStringVisitor:
         """return an nodes.Const node as string"""
         if node.value is Ellipsis:
             return "..."
-        return repr(node.value)
+        try:
+            return repr(node.value)
+        except ValueError:
+            # repr() of an int past sys.get_int_max_str_digits() raises;
+            # hex() is exempt from that limit and round-trips as source.
+            return hex(node.value)
 
     def visit_continue(self, node: nodes.Continue) -> str:
         """return an nodes.Continue node as string"""
@@ -312,11 +331,32 @@ class AsStringVisitor:
 
         # Try to find surrounding quotes that don't appear at all in the string.
         # Because the formatted values inside {} can't contain backslash (\)
-        # using a triple quote is sometimes necessary
+        # using a triple quote is sometimes necessary.
         for quote in ("'", '"', '"""', "'''"):
             if quote not in string:
-                break
+                return "f" + quote + string + quote
 
+        # Every candidate quote is present in the body. Pick a delimiter absent
+        # from the {expression} parts (which cannot hold a backslash) and
+        # escape it in the literal parts so the f-string cannot terminate early.
+        formatted = "".join(
+            value.accept(self)
+            for value in node.values
+            if not isinstance(value, nodes.Const)
+        )
+        quote = next(
+            (q for q in ("'", '"', "'''", '"""') if q not in formatted),
+            # Unrepresentable: every delimiter occurs in an expression part.
+            "'''",
+        )
+        string = "".join(
+            (
+                _escaped_fstring_literal(value.value, quote[0])
+                if isinstance(value, nodes.Const)
+                else value.accept(self)
+            )
+            for value in node.values
+        )
         return "f" + quote + string + quote
 
     def visit_formattedvalue(self, node: nodes.FormattedValue) -> str:
@@ -434,7 +474,7 @@ class AsStringVisitor:
 
     def visit_module(self, node: nodes.Module) -> str:
         """return an nodes.Module node as string"""
-        docs = f'"""{node.doc_node.value}"""\n\n' if node.doc_node else ""
+        docs = f"{self._docstring(node.doc_node.value)}\n\n" if node.doc_node else ""
         return docs + "\n".join(n.accept(self) for n in node.body) + "\n\n"
 
     def visit_name(self, node: nodes.Name) -> str:
@@ -520,25 +560,25 @@ class AsStringVisitor:
 
     def visit_try(self, node: nodes.Try) -> str:
         """return an nodes.Try node as string"""
-        trys = [f"try:\n{self._stmt_list(node.body)}"]
+        tries = [f"try:\n{self._stmt_list(node.body)}"]
         for handler in node.handlers:
-            trys.append(handler.accept(self))
+            tries.append(handler.accept(self))
         if node.orelse:
-            trys.append(f"else:\n{self._stmt_list(node.orelse)}")
+            tries.append(f"else:\n{self._stmt_list(node.orelse)}")
         if node.finalbody:
-            trys.append(f"finally:\n{self._stmt_list(node.finalbody)}")
-        return "\n".join(trys)
+            tries.append(f"finally:\n{self._stmt_list(node.finalbody)}")
+        return "\n".join(tries)
 
     def visit_trystar(self, node: nodes.TryStar) -> str:
         """return an nodes.TryStar node as string"""
-        trys = [f"try:\n{self._stmt_list(node.body)}"]
+        tries = [f"try:\n{self._stmt_list(node.body)}"]
         for handler in node.handlers:
-            trys.append(handler.accept(self))
+            tries.append(handler.accept(self))
         if node.orelse:
-            trys.append(f"else:\n{self._stmt_list(node.orelse)}")
+            tries.append(f"else:\n{self._stmt_list(node.orelse)}")
         if node.finalbody:
-            trys.append(f"finally:\n{self._stmt_list(node.finalbody)}")
-        return "\n".join(trys)
+            tries.append(f"finally:\n{self._stmt_list(node.finalbody)}")
+        return "\n".join(tries)
 
     def visit_tuple(self, node: nodes.Tuple) -> str:
         """return an nodes.Tuple node as string"""
@@ -685,16 +725,26 @@ class AsStringVisitor:
 
     def visit_templatestr(self, node: nodes.TemplateStr) -> str:
         """Return an nodes.TemplateStr node as string."""
+        fields = [
+            value.accept(self)
+            for value in node.values
+            if isinstance(value, nodes.Interpolation)
+        ]
+        # Pick a delimiter absent from the {fields}: a quote in the literal
+        # text of a format spec (``{x:'>10}``) would end the string. The
+        # literal parts escape the delimiter, so they never constrain it.
+        # Since Python 3.12 (PEP 701) an expression may reuse the enclosing
+        # quote, so single quotes are the fallback.
+        quote = next(
+            (q for q in ("'", '"') if not any(q in field for field in fields)), "'"
+        )
         string = ""
+        fields_iter = iter(fields)
         for value in node.values:
-            match value:
-                case nodes.Interpolation():
-                    string += "{" + value.accept(self) + "}"
-                case _:
-                    string += value.accept(self)[1:-1]
-        for quote in ("'", '"', '"""', "'''"):
-            if quote not in string:
-                break
+            if isinstance(value, nodes.Interpolation):
+                string += "{" + next(fields_iter) + "}"
+            else:
+                string += _escaped_fstring_literal(value.value, quote)
         return "t" + quote + string + quote
 
     def visit_interpolation(self, node: nodes.Interpolation) -> str:
@@ -728,6 +778,19 @@ class AsStringVisitor:
 
     def visit_unknown(self, node: nodes.Unknown) -> str:
         return str(node)
+
+
+def _escaped_fstring_literal(value: str, quote: str) -> str:
+    """Return the inner text of an f-string literal part delimited by *quote*
+    (a single quote character), escaping *quote* and doubling braces."""
+    literal = repr(value)
+    if literal[0] == quote:
+        body = literal[1:-1]
+    else:
+        # repr escapes only its own quote; unescape it and escape *quote*.
+        body = literal[1:-1].replace("\\" + literal[0], literal[0])
+        body = body.replace(quote, "\\" + quote)
+    return body.replace("{", "{{").replace("}", "}}")
 
 
 def _import_string(names: list[tuple[str, str | None]]) -> str:

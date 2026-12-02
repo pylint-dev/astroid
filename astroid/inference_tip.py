@@ -87,7 +87,7 @@ def inference_tip(
     """Given an instance specific inference function, return a function to be
     given to AstroidManager().register_transform to set this inference function.
 
-    :param bool raise_on_overwrite: Raise an `InferenceOverwriteError`
+    :param raise_on_overwrite: Raise an `InferenceOverwriteError`
         if the inference tip will overwrite another. Used for debugging
 
     Typical usage
@@ -105,6 +105,11 @@ def inference_tip(
         excess overwrites.
     """
 
+    # Wrap once: the caches are keyed by infer_function, so every node can share
+    # the same wrapper instead of holding a closure of its own.
+    default_infer_function = infer_function
+    cached_default_infer_function = _inference_tip_cached(infer_function)
+
     def transform(
         node: _NodesT, infer_function: InferFn[_NodesT] = infer_function
     ) -> _NodesT:
@@ -117,7 +122,10 @@ def inference_tip(
                 f"Inference already set to {infer_function}. "
                 f"Trying to overwrite with {node._explicit_inference} for {node}"
             )
-        node._explicit_inference = _inference_tip_cached(infer_function)
+        if infer_function is default_infer_function:
+            node._explicit_inference = cached_default_infer_function
+        else:
+            node._explicit_inference = _inference_tip_cached(infer_function)
         return node
 
     return transform
