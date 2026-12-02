@@ -1,0 +1,6 @@
+On Python built with OpenSSL 4.0, ``ssl.PROTOCOL_TLSv1``, ``ssl.PROTOCOL_TLSv1_1``
+and ``ssl.PROTOCOL_TLSv1_2`` do not exist anymore. The ssl brain now only adds the
+``PROTOCOL_*`` constants that the running ``_ssl`` module defines, so using a
+removed one is reported as a missing member instead of being silently uninferable.
+
+Refs #3161

@@ -4,17 +4,32 @@
 
 """Tests for the ssl brain."""
 
+import _ssl
+import sys
+from collections.abc import Iterator
+
 import pytest
 
 from astroid import bases, nodes, parse
+from astroid.brain.brain_ssl import _protocols_import
 from astroid.const import PY312_PLUS
+from astroid.exceptions import InferenceError
+from astroid.manager import AstroidManager
+
+
+@pytest.fixture
+def fresh_ssl_brain() -> Iterator[None]:
+    """Rebuild ``ssl`` and ``_ssl`` after the test changed the live ``_ssl``."""
+    AstroidManager().clear_cache()
+    yield
+    AstroidManager().clear_cache()
 
 
 def test_ssl_brain() -> None:
     """Test ssl brain transform."""
     module = parse("""
     import ssl
-    ssl.PROTOCOL_TLSv1
+    ssl.PROTOCOL_TLS
     ssl.VerifyMode
     ssl.TLSVersion
     ssl.VerifyMode.CERT_REQUIRED
@@ -58,3 +73,51 @@ def test_ssl_brain_py312() -> None:
 
     inferred_instance = next(module.body[2].value.infer())
     assert isinstance(inferred_instance, bases.Instance)
+
+
+@pytest.mark.usefixtures("fresh_ssl_brain")
+@pytest.mark.parametrize(
+    "name", ["PROTOCOL_TLSv1", "PROTOCOL_TLSv1_1", "PROTOCOL_TLSv1_2"]
+)
+def test_ssl_brain_fixed_version_protocol(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A fixed-version protocol is a constant when ``_ssl`` defines it."""
+    monkeypatch.setattr(_ssl, name, 3, raising=False)
+    module = parse(f"""
+    import ssl
+    ssl.{name}
+    """)
+    inferred = next(module.body[1].value.infer())
+    assert isinstance(inferred, nodes.Const)
+
+
+@pytest.mark.usefixtures("fresh_ssl_brain")
+@pytest.mark.parametrize(
+    "name", ["PROTOCOL_TLSv1", "PROTOCOL_TLSv1_1", "PROTOCOL_TLSv1_2"]
+)
+def test_ssl_brain_without_fixed_version_protocol(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """OpenSSL 4.0 removed the fixed-version TLS methods, so ``_ssl`` has no
+    constant for them and neither should ``ssl``.
+    """
+    monkeypatch.delattr(_ssl, name, raising=False)
+    module = parse(f"""
+    import ssl
+    ssl.{name}
+    ssl.PROTOCOL_SSLv23
+    """)
+    with pytest.raises(InferenceError):
+        next(module.body[1].value.infer())
+    inferred = next(module.body[2].value.infer())
+    assert isinstance(inferred, nodes.Const)
+
+
+def test_ssl_brain_without_ssl_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Python can be built without the ``_ssl`` module."""
+    monkeypatch.setitem(sys.modules, "_ssl", None)
+    assert _protocols_import() == (
+        "from _ssl import PROTOCOL_SSLv23, PROTOCOL_TLSv1, PROTOCOL_TLSv1_1, "
+        "PROTOCOL_TLSv1_2, PROTOCOL_TLS, PROTOCOL_TLS_CLIENT, PROTOCOL_TLS_SERVER"
+    )
