@@ -48,6 +48,7 @@ from astroid.exceptions import (
     NoDefault,
     NotFoundError,
 )
+from astroid.inference_tip import inference_tip
 from astroid.manager import AstroidManager
 from astroid.objects import ExceptionInstance
 
@@ -7599,6 +7600,23 @@ def test_imported_module_var_inferable3() -> None:
     i_w_val = next(w_val.infer())
     assert i_w_val is not util.Uninferable
     assert i_w_val.as_string() == "['w', 'v']"
+
+
+def test_inference_tip_shares_one_wrapper() -> None:
+    """Nodes given the same inference tip share one wrapper, not a closure each."""
+    transform = inference_tip(lambda node, context=None: iter([node]))
+    apple, banana = extract_node("""
+    apple  #@
+    banana  #@
+    """)
+    transform(apple)
+    transform(banana)
+    assert apple._explicit_inference is banana._explicit_inference
+    assert apple.inferred() == [apple]
+
+    # An inference function given to the transform replaces the default one.
+    transform(banana, lambda node, context=None: iter([apple]))
+    assert banana.inferred() == [apple]
 
 
 @pytest.mark.skipif(

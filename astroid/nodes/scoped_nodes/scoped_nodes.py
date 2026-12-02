@@ -3004,12 +3004,18 @@ class ClassDef(
 
         yield from self.body
 
+    def _get_assign_nodes(self) -> Iterator[node_classes.Assign]:
+        for child_node in self.body:
+            yield from child_node._get_assign_nodes()
+
     @cached_property
-    def _assign_nodes_in_scope(self):
-        children_assign_nodes = (
-            child_node._assign_nodes_in_scope for child_node in self.body
-        )
-        return list(itertools.chain.from_iterable(children_assign_nodes))
+    def _assign_nodes_in_scope(self) -> list[node_classes.Assign]:
+        """The assignments in the class body, searched for extra decorators.
+
+        Only the class caches them: caching on each node of the body would
+        give every one of them a ``__dict__`` of its own.
+        """
+        return list(self._get_assign_nodes())
 
     def frame(self, *, future: Literal[None, True] = None) -> Self:
         """The node's frame node.
