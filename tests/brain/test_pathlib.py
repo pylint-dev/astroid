@@ -66,6 +66,19 @@ def test_inference_parents_subscript_slice(index: str) -> None:
     assert inferred[0].qname() == "builtins.tuple"
 
 
+def test_inference_parents_subscript_unknown_index() -> None:
+    """Test inference of ``pathlib.Path.parents``, accessed by an unknown index."""
+    node = astroid.extract_node("""
+    from pathlib import Path
+
+    def func(index):
+        Path().resolve().parents[index]  #@
+    """)
+    inferred = node.inferred()
+    assert len(inferred) == 1
+    assert inferred[0] is Uninferable
+
+
 def test_inference_parents_subscript_not_path() -> None:
     """Test inference of other ``.parents`` subscripts is unaffected."""
     name_node = astroid.extract_node("""
