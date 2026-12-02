@@ -48,6 +48,34 @@ def _options_enum() -> str:
     return enum
 
 
+_PROTOCOLS: tuple[str, ...] = (
+    "PROTOCOL_SSLv23",
+    "PROTOCOL_TLSv1",
+    "PROTOCOL_TLSv1_1",
+    "PROTOCOL_TLSv1_2",
+    "PROTOCOL_TLS",
+    "PROTOCOL_TLS_CLIENT",
+    "PROTOCOL_TLS_SERVER",
+)
+
+
+def _protocols_import() -> str:
+    """Import the ``PROTOCOL_*`` constants that ``_ssl`` defines.
+
+    ``_ssl`` leaves out the constants of the fixed-version TLS methods that
+    its OpenSSL does not have: OpenSSL 4.0 removed ``TLSv1_method()``,
+    ``TLSv1_1_method()`` and ``TLSv1_2_method()``. Importing a missing constant
+    would make it uninferable, instead of an attribute that ``ssl`` lacks.
+    """
+    try:
+        import _ssl  # pylint: disable=import-outside-toplevel
+    except ImportError:  # Python built without the ssl module
+        names = _PROTOCOLS
+    else:
+        names = tuple(name for name in _PROTOCOLS if hasattr(_ssl, name))
+    return f"from _ssl import {', '.join(names)}"
+
+
 def ssl_transform() -> nodes.Module:
     return parse(f"""
     # Import necessary for conversion of objects defined in C into enums
@@ -61,7 +89,8 @@ def ssl_transform() -> nodes.Module:
         )
     from _ssl import CERT_NONE, CERT_OPTIONAL, CERT_REQUIRED
     from _ssl import txt2obj as _txt2obj, nid2obj as _nid2obj
-    from _ssl import RAND_status, RAND_add, RAND_bytes, RAND_pseudo_bytes
+    from _ssl import RAND_status, RAND_add, RAND_bytes
+    {"" if PY312_PLUS else "from _ssl import RAND_pseudo_bytes"}
     try:
         from _ssl import RAND_egd
     except ImportError:
@@ -105,8 +134,7 @@ def ssl_transform() -> nodes.Module:
     from _ssl import VERIFY_CRL_CHECK_CHAIN, VERIFY_CRL_CHECK_LEAF, VERIFY_DEFAULT, VERIFY_X509_STRICT
     from _ssl import HAS_SNI, HAS_ECDH, HAS_NPN, HAS_ALPN
     from _ssl import _OPENSSL_API_VERSION
-    from _ssl import PROTOCOL_SSLv23, PROTOCOL_TLSv1, PROTOCOL_TLSv1_1, PROTOCOL_TLSv1_2
-    from _ssl import PROTOCOL_TLS, PROTOCOL_TLS_CLIENT, PROTOCOL_TLS_SERVER
+    {_protocols_import()}
 
     class AlertDescription(_IntEnum):
         ALERT_DESCRIPTION_ACCESS_DENIED = 0
