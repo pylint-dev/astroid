@@ -121,3 +121,25 @@ def test_ssl_brain_without_ssl_module(monkeypatch: pytest.MonkeyPatch) -> None:
         "from _ssl import PROTOCOL_SSLv23, PROTOCOL_TLSv1, PROTOCOL_TLSv1_1, "
         "PROTOCOL_TLSv1_2, PROTOCOL_TLS, PROTOCOL_TLS_CLIENT, PROTOCOL_TLS_SERVER"
     )
+
+
+@pytest.mark.skipif(not PY312_PLUS, reason="Removed in 3.12")
+def test_ssl_brain_without_rand_pseudo_bytes() -> None:
+    """``ssl.RAND_pseudo_bytes`` was removed in Python 3.12."""
+    module = parse("""
+    import ssl
+    ssl.RAND_pseudo_bytes
+    """)
+    with pytest.raises(InferenceError):
+        next(module.body[1].value.infer())
+
+
+@pytest.mark.skipif(PY312_PLUS, reason="Removed in 3.12")
+def test_ssl_brain_rand_pseudo_bytes() -> None:
+    """``ssl.RAND_pseudo_bytes`` exists before Python 3.12."""
+    module = parse("""
+    import ssl
+    ssl.RAND_pseudo_bytes
+    """)
+    inferred = next(module.body[1].value.infer())
+    assert isinstance(inferred, nodes.FunctionDef)
