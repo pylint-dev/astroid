@@ -274,6 +274,7 @@ Contributors
 - Alexander Presnyakov <flagist0@gmail.com>
 - Alberto <214285136+aipd506@users.noreply.github.com>
 - Ahmed Azzaoui <ahmed.azzaoui@engie.com>
+- haigou-web <326383411@qq.com>
 
 Co-Author
 ---------
