@@ -1857,6 +1857,23 @@ def test_guard_exits(
     _assert_kept(node2, fail_val)
 
 
+def test_guards_of_sibling_blocks() -> None:
+    """Test that the guards of a block do not reach another block of the same
+    parent.
+    """
+    node1, node2 = builder.extract_node("""
+    def f(apple, x = None):
+        if apple:
+            assert x is not None
+            x  #@
+        else:
+            x  #@
+    """)
+
+    _assert_filtered(node1)
+    _assert_kept(node2, None)
+
+
 def test_multiple_preceding_guards() -> None:
     """Test that constraints from successive guards accumulate."""
     node = builder.extract_node("""

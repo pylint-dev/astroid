@@ -1,0 +1,6 @@
+Reduce the memory and time used to infer code that uses numpy. The numpy brain
+built its ``ndarray`` class from source on each inference, and several nodes kept
+caches that gave them a ``__dict__`` of their own. Linting astropy's
+``test_quantity.py`` went from 61.5 s and 267 MB to 5.1 s and 165 MB.
+
+Refs #3499

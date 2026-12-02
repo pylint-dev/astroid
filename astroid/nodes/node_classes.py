@@ -1253,9 +1253,9 @@ class Assign(_base_nodes.AssignTypeNode, _base_nodes.Statement):
 
         yield self.value
 
-    @cached_property
-    def _assign_nodes_in_scope(self) -> list[nodes.Assign]:
-        return [self, *self.value._assign_nodes_in_scope]
+    def _get_assign_nodes(self) -> Iterator[nodes.Assign]:
+        yield self
+        yield from self.value._get_assign_nodes()
 
     def _get_yield_nodes_skip_functions(self):
         yield from self.value._get_yield_nodes_skip_functions()
