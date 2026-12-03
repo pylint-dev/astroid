@@ -1,7 +1,7 @@
 github_url = "https://github.com/pylint-dev/astroid"
 
 [version]
-current = "4.4.0-dev0"
+current = "4.5.0-dev0"
 regex = '''
 ^(?P<major>0|[1-9]\d*)
 \.
@@ -39,6 +39,10 @@ cmd = "python3 script/create_contributor_list.py"
 [[before_commit]]
 name = "Apply pre-commit"
 cmd = "pre-commit run --all-files||echo 'Hack so this command does not fail'"
+
+[[before_commit]]
+name = "Write the GitHub release notes to release_notes.md (not committed)"
+cmd = '''awk -v v={new_version} 'FNR==1{{f=0}} /^What.s new in astroid /{{f=($0=="What\047s new in astroid " v "?")}} f' doc/whatsnew/*/*/index.rst | sed -E 's/ \((`#[0-9]+ <[^>]+>`_(, )?)+\)//; s/`([^`<]*[^`< ]) <([^>]+)>`__?/[\1](\2)/g; s/:[a-z]+(:[a-z]+)?:`([^`<]*[^`< ]) <[^>]+>`/``\2``/g; s/:[a-z]+(:[a-z]+)?:`([^`]+)`/``\2``/g' | awk -f script/code_blocks_to_markdown.awk > release_notes.md'''
 
 [[before_commit]]
 name = "Confirm changes"

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import gc
+import weakref
 from unittest.mock import patch
 
 import pytest
@@ -13,6 +15,8 @@ import pytest
 from astroid import builder, nodes
 from astroid.bases import Instance
 from astroid.constraint import _CompoundConstraint, constraint_applies
+from astroid.context import _invalidate_cache
+from astroid.nodes._base_nodes import LookupMixIn
 from astroid.util import Uninferable
 
 
@@ -1853,6 +1857,23 @@ def test_guard_exits(
     _assert_kept(node2, fail_val)
 
 
+def test_guards_of_sibling_blocks() -> None:
+    """Test that the guards of a block do not reach another block of the same
+    parent.
+    """
+    node1, node2 = builder.extract_node("""
+    def f(apple, x = None):
+        if apple:
+            assert x is not None
+            x  #@
+        else:
+            x  #@
+    """)
+
+    _assert_filtered(node1)
+    _assert_kept(node2, None)
+
+
 def test_multiple_preceding_guards() -> None:
     """Test that constraints from successive guards accumulate."""
     node = builder.extract_node("""
@@ -2425,3 +2446,108 @@ def test_guard_assignment_attr_from_other_module() -> None:
     """)
 
     assert _values(node) == [1]
+
+
+@pytest.mark.parametrize(
+    ("classinfo", "satisfy_val", "fail_val"),
+    (
+        ("int | str", 3, 1.5),
+        ("(int | str, bytes)", 3, 1.5),
+        ("int | None", None, 1.5),
+        ("float | None", 1.5, 3),
+        ("float | complex", 1.5, 3),
+    ),
+)
+def test_isinstance_pep604_union(
+    classinfo: str, satisfy_val: float | None, fail_val: float | None
+) -> None:
+    """isinstance(x, A | B) narrows like isinstance(x, (A, B)).
+
+    The None member of a union, e.g. "int | None", must match the None value
+    and only the None value.
+    """
+    node1, node2 = builder.extract_node(f"""
+    def f1(x = {fail_val}):
+        if isinstance(x, {classinfo}):
+            return (
+                x  #@
+            )
+
+    def f2(x = {satisfy_val}):
+        if isinstance(x, {classinfo}):
+            return (
+                x  #@
+            )
+    """)
+
+    inferred = node1.inferred()
+    assert len(inferred) == 1
+    assert inferred[0] is Uninferable
+
+    inferred = node2.inferred()
+    assert len(inferred) == 2
+    assert inferred[0].value == satisfy_val
+    assert inferred[1] is Uninferable
+
+
+@pytest.mark.parametrize(
+    ("classinfo", "satisfy_val", "fail_val"),
+    (
+        ("int | str", 1.5, 3),
+        ("int | None", 1.5, None),
+        ("float | None", 3, None),
+    ),
+)
+def test_not_isinstance_pep604_union(
+    classinfo: str, satisfy_val: float | None, fail_val: float | None
+) -> None:
+    """not isinstance(x, A | B) narrows like not isinstance(x, (A, B)).
+
+    The None member of a union, e.g. "int | None", must exclude the None value
+    and only the None value.
+    """
+    node1, node2 = builder.extract_node(f"""
+    def f1(x = {fail_val}):
+        if not isinstance(x, {classinfo}):
+            return (
+                x  #@
+            )
+
+    def f2(x = {satisfy_val}):
+        if not isinstance(x, {classinfo}):
+            return (
+                x  #@
+            )
+    """)
+
+    inferred = node1.inferred()
+    assert len(inferred) == 1
+    assert inferred[0] is Uninferable
+
+    inferred = node2.inferred()
+    assert len(inferred) == 2
+    assert inferred[0].value == satisfy_val
+    assert inferred[1] is Uninferable
+
+
+def test_guards_cache_does_not_keep_trees_alive() -> None:
+    """The cache of the guards preceding a statement must not outlive the tree.
+
+    Brains build new trees on each inference, so keeping them would make memory
+    grow without bound.
+    """
+    node = builder.extract_node("""
+    def eat(fruit = None):
+        if fruit is None:
+            return
+        fruit  #@
+    """)
+    node.inferred()
+    tree = weakref.ref(node.root())
+    del node
+    # Clear the bounded caches that hold nodes, but not the guards cache as
+    # MANAGER.clear_cache() would.
+    _invalidate_cache()
+    LookupMixIn.lookup.cache_clear()  # pylint: disable=no-member
+    gc.collect()
+    assert tree() is None

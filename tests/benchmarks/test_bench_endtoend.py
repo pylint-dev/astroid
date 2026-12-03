@@ -5,7 +5,8 @@
 """End-to-end benchmarks running astroid over real projects the way pylint
 does: parse, walk every node, and ``safe_infer`` the ones that matter
 (``Call``, ``Attribute``, ``Name``), plus a cold-start subprocess lint to
-catch import-time regressions the in-process benches cannot see.
+catch import-time regressions the in-process benches cannot see, and a
+numpy-style module for the numpy brains.
 
 Projects and their pinned SHAs mirror pylint's primer corpus:
 https://github.com/pylint-dev/pylint/blob/main/tests/primer/packages_to_prime.json
@@ -172,6 +173,70 @@ def _pylint_one_file(target: Path) -> None:
     )
 
 
+_NUMPY_MODULE_HEADER = '''\
+"""Numpy-style module for the numpy brains benchmark.
+
+An ``ndarray`` subclass and functions chaining array methods, like the
+scientific code that made the ``ndarray`` brain rebuild its class on each
+inference. numpy does not need to be installed: the brains recognize
+``numpy.ndarray`` and the numpy functions by their names.
+"""
+
+import numpy as np
+
+
+class Basket(np.ndarray):
+    def __array_finalize__(self, obj):
+        super().__array_finalize__(obj)
+        self.fruit = getattr(obj, "fruit", "apple")
+
+    def total(self):
+        return self.sum() + self.mean()
+
+    def scaled(self, factor):
+        return (self * factor).T
+
+    def flat_copy(self):
+        return self.copy().flatten()
+'''
+
+_NUMPY_FUNCTION_TEMPLATE = """
+
+def pick_{index}(size):
+    a = np.array([[1.0, 2.0], [3.0, 4.0]]) * size
+    b = np.zeros((2, 2)) + np.ones((2, 2))
+    c = {operation}
+    d = c.astype(float).transpose().copy()
+    basket = a.view(Basket)
+    return d, basket.scaled(2).flat_copy(), isinstance(c, np.ndarray)
+"""
+
+_NUMPY_OPERATIONS = (
+    "a + b",
+    "a * b",
+    "a - b.T",
+    "(a @ b).sum(axis=0)",
+    "a.reshape(2, -1).max()",
+    "np.ndarray((2, 2)).dot(a)",
+    "a.view(Basket).total()",
+    "abs(a).clip(0, 1)",
+)
+
+
+@pytest.fixture(scope="session")
+def numpy_module(tmp_path_factory: pytest.TempPathFactory) -> list[Path]:
+    """Numpy-style module whose arrays the numpy brains infer."""
+    path = tmp_path_factory.mktemp("numpy-bench") / "numpy_module.py"
+    functions = (
+        _NUMPY_FUNCTION_TEMPLATE.format(
+            index=index, operation=_NUMPY_OPERATIONS[index % len(_NUMPY_OPERATIONS)]
+        )
+        for index in range(30)
+    )
+    path.write_text(_NUMPY_MODULE_HEADER + "".join(functions), encoding="utf-8")
+    return [path]
+
+
 def test_bench_endtoend_cold_lint(
     benchmark: BenchmarkFixture, minimal_module: Path
 ) -> None:
@@ -200,3 +265,10 @@ def test_bench_endtoend_walk_infer_black(
     assert black_files, "Expected at least one .py file in black"
     mgr = manager.AstroidManager()
     benchmark(_walk_and_infer, black_files, mgr)
+
+
+def test_bench_endtoend_walk_infer_numpy(
+    benchmark: BenchmarkFixture, numpy_module: list[Path]
+) -> None:
+    mgr = manager.AstroidManager()
+    benchmark(_walk_and_infer, numpy_module, mgr)

@@ -18,6 +18,7 @@ from functools import cached_property, lru_cache
 from typing import TYPE_CHECKING, ClassVar, Literal, NoReturn, Self
 
 from astroid import bases, protocols, util
+from astroid.const import PY314_PLUS
 from astroid.context import (
     CallContext,
     InferenceContext,
@@ -164,6 +165,15 @@ def function_to_method(n, klass):
         if n.type == "property":
             return n
         if n.type != "staticmethod":
+            if not PY314_PLUS:
+                # pylint: disable-next=import-outside-toplevel
+                from astroid import objects
+
+                # Before Python 3.14, accessing a ``functools.partial`` through
+                # an instance does not bind ``self`` (3.13 defines ``__get__``
+                # but warns and returns the same partial).
+                if isinstance(n, objects.PartialFunction):
+                    return n
             return bases.UnboundMethod(n)
     return n
 
@@ -2994,12 +3004,18 @@ class ClassDef(
 
         yield from self.body
 
+    def _get_assign_nodes(self) -> Iterator[node_classes.Assign]:
+        for child_node in self.body:
+            yield from child_node._get_assign_nodes()
+
     @cached_property
-    def _assign_nodes_in_scope(self):
-        children_assign_nodes = (
-            child_node._assign_nodes_in_scope for child_node in self.body
-        )
-        return list(itertools.chain.from_iterable(children_assign_nodes))
+    def _assign_nodes_in_scope(self) -> list[node_classes.Assign]:
+        """The assignments in the class body, searched for extra decorators.
+
+        Only the class caches them: caching on each node of the body would
+        give every one of them a ``__dict__`` of its own.
+        """
+        return list(self._get_assign_nodes())
 
     def frame(self, *, future: Literal[None, True] = None) -> Self:
         """The node's frame node.
