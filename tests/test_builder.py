@@ -619,6 +619,21 @@ class BuilderTest(unittest.TestCase):
         self.assertIn("value", obj.instance_attrs)
         self.assertNotIn("other", obj.instance_attrs)
 
+    def test_infer_can_assign_has_dict_slot(self) -> None:
+        mod = builder.parse("""
+            class A:
+                __slots__ = ('__dict__', 'value')
+                def __init__(self):
+                    self.value = 1
+                    self.other = 2
+            a = A()
+            a.extra = 3
+        """)
+        obj = next(mod.igetattr("a"))
+        self.assertIsInstance(obj, Instance)
+        self.assertIn("other", obj.instance_attrs)
+        self.assertIn("extra", obj.instance_attrs)
+
     def test_infer_can_assign_no_classdict(self) -> None:
         mod = builder.parse("""
             a = object()
