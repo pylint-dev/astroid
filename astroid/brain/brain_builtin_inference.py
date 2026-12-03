@@ -86,8 +86,6 @@ class whatever(object):
         return {rvalue}
     def encode(self, encoding='ascii', errors=None):
         return b''
-    def decode(self, encoding='ascii', errors=None):
-        return u''
     def capitalize(self):
         return {rvalue}
     def title(self):
