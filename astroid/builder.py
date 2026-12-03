@@ -65,7 +65,8 @@ def _can_assign_attr(node: nodes.ClassDef, attrname: str | None) -> bool:
     except NotImplementedError:
         pass
     else:
-        if slots and attrname not in {slot.value for slot in slots}:
+        slot_names = {slot.value for slot in slots or ()}
+        if slots and "__dict__" not in slot_names and attrname not in slot_names:
             return False
     return node.qname() != "builtins.object"
 
