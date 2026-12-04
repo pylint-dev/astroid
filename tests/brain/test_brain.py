@@ -983,6 +983,25 @@ class ReBrainTest(unittest.TestCase):
         assert isinstance(inferred2, nodes.ClassDef)
         assert isinstance(inferred2.getattr("__class_getitem__")[0], nodes.FunctionDef)
 
+    def test_re_pattern_and_match_members(self) -> None:
+        """Instances of re.Pattern and re.Match have the members of the runtime classes.
+
+        https://github.com/pylint-dev/pylint/issues/7296
+        """
+        pattern_node, match_node = builder.extract_node("""
+        import re
+        re.Pattern[str]  #@
+        re.Match  #@
+        """)
+        pattern = next(pattern_node.infer()).instantiate_class()
+        for name in ("pattern", "flags", "match", "search", "sub"):
+            assert pattern.getattr(name)
+        match = next(match_node.infer()).instantiate_class()
+        for name in ("string", "group", "groups", "start", "__getitem__"):
+            assert match.getattr(name)
+        with pytest.raises(AttributeInferenceError):
+            pattern.getattr("group")
+
 
 class BrainNamedtupleAnnAssignTest(unittest.TestCase):
     def test_no_crash_on_ann_assign_in_namedtuple(self) -> None:

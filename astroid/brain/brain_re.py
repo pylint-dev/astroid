@@ -4,7 +4,10 @@
 
 from __future__ import annotations
 
-from astroid import context, nodes
+import inspect
+import re
+
+from astroid import context, nodes, raw_building
 from astroid.brain.helpers import register_module_extender
 from astroid.builder import _extract_single_node, parse
 from astroid.inference_tip import inference_tip
@@ -67,7 +70,9 @@ def _looks_like_pattern_or_match(node: nodes.Call) -> bool:
 def infer_pattern_match(node: nodes.Call, ctx: context.InferenceContext | None = None):
     """Infer re.Pattern and re.Match as classes.
 
-    For PY39+ add `__class_getitem__`.
+    Their methods and attributes are taken from the runtime classes, so that
+    instances (e.g. from a ``re.Pattern[str]`` annotation) have their members.
+    `__class_getitem__` is added to make the classes subscriptable.
     """
     class_def = nodes.ClassDef(
         name=node.parent.targets[0].name,
@@ -77,6 +82,15 @@ def infer_pattern_match(node: nodes.Call, ctx: context.InferenceContext | None =
         end_lineno=node.end_lineno,
         end_col_offset=node.end_col_offset,
     )
+    runtime_class = getattr(re, class_def.name)
+    for name, member in vars(runtime_class).items():
+        if name in {"__class_getitem__", "__doc__", "__module__"}:
+            continue
+        if inspect.isroutine(member):
+            child = raw_building.object_build_methoddescriptor(class_def, member)
+        else:
+            child = raw_building.object_build_datadescriptor(class_def, member)
+        class_def.add_local_node(child, name)
     func_to_add = _extract_single_node(CLASS_GETITEM_TEMPLATE)
     class_def.locals["__class_getitem__"] = [func_to_add]
     return iter([class_def])
