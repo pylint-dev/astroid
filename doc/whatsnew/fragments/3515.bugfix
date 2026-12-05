@@ -1,0 +1,4 @@
+Fix inference of ``dict()`` calls that repeat a key: the later value now replaces the earlier one, as it does at runtime. This removes a false positive ``repeated-keyword`` in pylint for ``dict(mapping, key=value)``.
+
+Refs #3515
+Closes pylint-dev/pylint#4861
