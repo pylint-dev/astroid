@@ -1,0 +1,10 @@
+Fix a false positive ``unsubscriptable-object`` in pylint when indexing values
+built from numpy scalar types such as ``np.int16(...)``: ``numpy.generic`` now
+exposes ``__getitem__``, as it does at runtime. As a side effect, iterating over,
+membership tests on and unpacking such values are no longer reported
+(``not-an-iterable``, ``unsupported-membership-test``, ``unpacking-non-sequence``),
+including for true scalars (``for x in np.int16(5)``, ``1 in np.int16(5)``) that
+do fail at runtime.
+
+Refs #3516
+Closes pylint-dev/pylint#9590
