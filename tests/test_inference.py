@@ -4706,6 +4706,12 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         assert isinstance(inferred[0], Instance)
         assert inferred[0].pytype() == "builtins.list"
 
+    def test_subscript_of_list_with_unknown_items(self) -> None:
+        """``list.__getitem__`` is written in C, so the item is unknown."""
+        for code in ("[fruit for fruit in basket][0]", "list(basket)[0]"):
+            node = extract_node(code)
+            assert node.inferred() == [util.Uninferable]
+
     def test_uninferable_type_subscript(self) -> None:
         node = extract_node("[type for type in [] if type['id']]")
         assert isinstance(node, nodes.ListComp)
