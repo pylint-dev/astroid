@@ -1,0 +1,6 @@
+The ``io`` brain no longer replaces the ``buffer`` and ``raw`` members of user-defined
+classes that happen to be named ``TextIOWrapper``, ``BufferedReader`` or ``BufferedWriter``.
+This fixes false positives such as ``function-redefined`` ("already defined line 0"),
+``no-member`` and ``not-callable`` in pylint for those classes.
+
+Refs #PRNUM
