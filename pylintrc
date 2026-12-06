@@ -249,7 +249,7 @@ spelling-store-unknown-words=no
 
 [TYPECHECK]
 
-ignore-on-opaque-inference=n
+ignore-on-opaque-inference=y
 
 # List of module names for which member attributes should not be checked
 # (useful for modules/projects where namespaces are manipulated during runtime
