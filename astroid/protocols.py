@@ -911,44 +911,62 @@ def with_assigned_stmts(
     if assign_path is None:
         yield from _infer_context_manager(self, mgr, context)
     else:
+        # An alternative that can't be unpacked yields Uninferable, like an
+        # alternative that isn't a context manager; the error is raised only
+        # when no alternative can be unpacked.
+        results = []
+        errors = []
         for result in _infer_context_manager(self, mgr, context):
-            # Walk the assign_path and get the item at the final index.
-            obj = result
-            for index in assign_path:
-                if not hasattr(obj, "elts"):
-                    raise InferenceError(
-                        "Wrong type ({targets!r}) for {node!r} assignment",
-                        node=self,
-                        targets=node,
-                        assign_path=assign_path,
-                        context=context,
-                    )
-                try:
-                    obj = obj.elts[index]
-                except IndexError as exc:
-                    raise InferenceError(
-                        "Tried to infer a nonexistent target with index {index} "
-                        "in {node!r}.",
-                        node=self,
-                        targets=node,
-                        assign_path=assign_path,
-                        context=context,
-                    ) from exc
-                except TypeError as exc:
-                    raise InferenceError(
-                        "Tried to unpack a non-iterable value in {node!r}.",
-                        node=self,
-                        targets=node,
-                        assign_path=assign_path,
-                        context=context,
-                    ) from exc
-            yield obj
+            try:
+                results.append(
+                    _with_assign_path_item(self, node, result, assign_path, context)
+                )
+            except InferenceError as exc:
+                errors.append(exc)
+                results.append(util.Uninferable)
+        if errors and len(errors) == len(results):
+            raise errors[0]
+        yield from results
     return {
         "node": self,
         "unknown": node,
         "assign_path": assign_path,
         "context": context,
     }
+
+
+def _with_assign_path_item(self, node, result, assign_path, context):
+    """Walk ``assign_path`` into ``result`` and return the item at the final index."""
+    obj = result
+    for index in assign_path:
+        if not hasattr(obj, "elts"):
+            raise InferenceError(
+                "Wrong type ({targets!r}) for {node!r} assignment",
+                node=self,
+                targets=node,
+                assign_path=assign_path,
+                context=context,
+            )
+        try:
+            obj = obj.elts[index]
+        except IndexError as exc:
+            raise InferenceError(
+                "Tried to infer a nonexistent target with index {index} "
+                "in {node!r}.",
+                node=self,
+                targets=node,
+                assign_path=assign_path,
+                context=context,
+            ) from exc
+        except TypeError as exc:
+            raise InferenceError(
+                "Tried to unpack a non-iterable value in {node!r}.",
+                node=self,
+                targets=node,
+                assign_path=assign_path,
+                context=context,
+            ) from exc
+    return obj
 
 
 @decorators.raise_if_nothing_inferred
