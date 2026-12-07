@@ -1,4 +1,4 @@
 Infer both ``BufferedWriter`` and ``BufferedReader`` for ``TextIOWrapper.buffer`` so reader-only methods such as ``sys.stdin.buffer.peek()`` no longer trigger ``no-member`` false positives in pylint.
 
-Refs #0000
+Refs #3522
 Closes pylint-dev/pylint#3728
