@@ -516,6 +516,16 @@ class Property(scoped_nodes.FunctionDef):
     def callable(self) -> Literal[False]:
         return False
 
+    def is_abstract(
+        self, pass_is_abstract: bool = True, any_raise_is_abstract: bool = False
+    ) -> bool:
+        # The synthetic property node has an empty body. Abstractness belongs
+        # to the getter, not to that empty shell.
+        return self.function.is_abstract(
+            pass_is_abstract=pass_is_abstract,
+            any_raise_is_abstract=any_raise_is_abstract,
+        )
+
     def infer_call_result(
         self,
         caller: SuccessfulInferenceResult | None,

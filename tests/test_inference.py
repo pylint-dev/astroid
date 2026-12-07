@@ -4474,6 +4474,181 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         """)
         assert not isinstance(next(node.infer()), Instance)
 
+    def test_eager_method_annotation_uses_class_scope(self) -> None:
+        """Annotations in a class body see earlier class attributes.
+
+        Regression for pylint-dev/pylint#8659. The setter annotation is
+        evaluated against the property, not the imported module.
+        """
+        module = parse(textwrap.dedent("""
+                import datetime
+
+                def module_level(value: datetime.datetime) -> datetime.datetime:
+                    return value
+
+                class RtcDriver:
+                    def __init__(self):
+                        self._datetime = datetime.datetime.now()
+
+                    @property
+                    def datetime(self) -> datetime.datetime:
+                        return datetime.datetime.now()
+
+                    @datetime.setter
+                    def datetime(self, date_time: datetime.datetime) -> None:
+                        self._datetime = date_time
+
+                    def covered(
+                        self,
+                        date_time: datetime.datetime,
+                        /,
+                        other: datetime.datetime,
+                        *args: datetime.datetime,
+                        kw: datetime.datetime,
+                        **kwargs: datetime.datetime,
+                    ) -> datetime.datetime:
+                        return date_time
+
+                    def parameter_name(self, value: value):
+                        return value
+
+                class Normal:
+                    def method(self, value: datetime.datetime) -> datetime.datetime:
+                        return value
+
+                class Bare:
+                    def method(self):
+                        return datetime.datetime.now()
+                """))
+        driver = module["RtcDriver"]
+        getter = driver.locals["datetime"][0]
+        setter = driver.locals["datetime"][1]
+        self.assertIsInstance(next(getter.returns.expr.infer()), nodes.Module)
+        # The method body still sees the imported module, not the property.
+        body_name = next(
+            name
+            for name in getter.body[0].nodes_of_class(nodes.Name)
+            if name.name == "datetime"
+        )
+        self.assertIsInstance(next(body_name.infer()), nodes.Module)
+
+        inferred = next(setter.args.annotations[1].expr.infer())
+        self.assertIsInstance(inferred, objects.Property)
+        self.assertFalse(inferred.is_abstract())
+        with self.assertRaises(NotFoundError):
+            inferred.getattr("datetime")
+        inferred.getattr("setter")
+
+        covered = driver["covered"]
+        covered_names = [
+            covered.args.posonlyargs_annotations[1].expr,
+            covered.args.annotations[0].expr,
+            covered.args.varargannotation.expr,
+            covered.args.kwonlyargs_annotations[0].expr,
+            covered.args.kwargannotation.expr,
+            covered.returns.expr,
+        ]
+        for name in covered_names:
+            # Later methods see the class attribute, not the imported module.
+            self.assertNotIsInstance(next(name.infer()), nodes.Module)
+
+        with self.assertRaises(InferenceError):
+            next(driver["parameter_name"].args.annotations[1].infer())
+
+        normal_name = module["Normal"]["method"].args.annotations[1].expr
+        self.assertIsInstance(next(normal_name.infer()), nodes.Module)
+
+        module_level_name = module["module_level"].args.annotations[0].expr
+        self.assertIsInstance(next(module_level_name.infer()), nodes.Module)
+
+        bare_name = next(
+            name
+            for name in module["Bare"]["method"].nodes_of_class(nodes.Name)
+            if name.name == "datetime"
+        )
+        self.assertIsInstance(next(bare_name.infer()), nodes.Module)
+
+    @unittest.skipUnless(PY312_PLUS, "PEP 695 requires Python 3.12")
+    def test_eager_annotation_still_sees_type_params(self) -> None:
+        module = parse(textwrap.dedent("""
+                class Generic:
+                    def method[T](self, value: T) -> T:
+                        return value
+
+                class ClassParam[T]:
+                    def method(self, value: T) -> T:
+                        return value
+                """))
+        method_param = next(module["Generic"]["method"].args.annotations[1].infer())
+        self.assertIsInstance(method_param, nodes.TypeVar)
+        class_param = next(module["ClassParam"]["method"].args.annotations[1].infer())
+        self.assertIsInstance(class_param, nodes.TypeVar)
+
+    def test_postponed_annotation_keeps_function_scope(self) -> None:
+        module = parse(textwrap.dedent("""
+                from __future__ import annotations
+                import datetime
+
+                class RtcDriver:
+                    @property
+                    def datetime(self) -> datetime.datetime:
+                        return datetime.datetime.now()
+
+                    @datetime.setter
+                    def datetime(self, date_time: datetime.datetime) -> None:
+                        self._datetime = date_time
+                """))
+        setter = module["RtcDriver"].locals["datetime"][1]
+        inferred = next(setter.args.annotations[1].expr.infer())
+        self.assertIsInstance(inferred, nodes.Module)
+
+    def test_property_abstractness_follows_getter(self) -> None:
+        module = parse(textwrap.dedent("""
+                from abc import abstractmethod
+
+                class Clock:
+                    @property
+                    @abstractmethod
+                    def datetime(self):
+                        pass
+
+                    @datetime.setter
+                    def datetime(self, value: datetime.missing) -> None:
+                        pass
+                """))
+        setter = module["Clock"].locals["datetime"][1]
+        inferred = next(setter.args.annotations[1].expr.infer())
+        self.assertIsInstance(inferred, objects.Property)
+        self.assertTrue(inferred.is_abstract())
+
+    def test_property_fdel_is_none_without_deleter(self) -> None:
+        module = parse(textwrap.dedent("""
+                class ReadOnly:
+                    @property
+                    def size(self):
+                        return 1
+
+                class ReadWrite:
+                    marker = 1
+
+                    @property
+                    def size(self):
+                        return 1
+
+                    @size.deleter
+                    def size(self):
+                        pass
+                """))
+        read_only = next(module["ReadOnly"].locals["size"][0].infer())
+        missing = read_only.getattr("fdel")[0]
+        self.assertIsInstance(missing, nodes.Const)
+        self.assertIsNone(missing.value)
+
+        read_write = next(module["ReadWrite"].locals["size"][0].infer())
+        deleter = read_write.getattr("fdel")[0]
+        self.assertIsInstance(deleter, nodes.FunctionDef)
+        self.assertEqual(deleter.name, "size")
+
     def test_delayed_attributes_without_slots(self) -> None:
         ast_node = extract_node("""
         class A(object):
