@@ -3,5 +3,5 @@ A function returning one of several context managers, such as ``wave.open()``,
 bound the ``as`` target to the first return only, so pylint reported ``no-member``
 for methods of the others.
 
-Refs #9999
+Refs #3519
 Closes pylint-dev/pylint#10316
