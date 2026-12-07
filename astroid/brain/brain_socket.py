@@ -17,8 +17,6 @@ The members differ between operating systems and platforms, so they are read
 from the socket module of the running interpreter.
 """
 
-import socket
-
 from astroid import nodes
 from astroid.brain.helpers import register_module_extender
 from astroid.builder import parse
@@ -34,6 +32,9 @@ _SOCKET_ENUMS = (
 
 def _socket_enums_transform() -> nodes.Module:
     """Generates the AST for the enums created by IntEnum/IntFlag._convert_()."""
+    # Imported here so that importing astroid works on a Python built without _socket.
+    import socket  # pylint: disable=import-outside-toplevel
+
     code = "import enum\n"
     for name, base in _SOCKET_ENUMS:
         code += f"class {name}(enum.{base}):\n"
