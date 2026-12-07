@@ -1,0 +1,5 @@
+Infer the ``AddressFamily``, ``SocketKind``, ``MsgFlag`` and ``AddressInfo`` enums of
+the ``socket`` module, which it creates at import time with ``_convert_()``.
+
+Refs #9999
+Closes pylint-dev/pylint#9850
