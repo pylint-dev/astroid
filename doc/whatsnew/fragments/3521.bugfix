@@ -3,4 +3,4 @@ classes that happen to be named ``TextIOWrapper``, ``BufferedReader`` or ``Buffe
 This fixes false positives such as ``function-redefined`` ("already defined line 0"),
 ``no-member`` and ``not-callable`` in pylint for those classes.
 
-Refs #PRNUM
+Refs #3521
