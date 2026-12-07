@@ -1,0 +1,7 @@
+Infer every value a ``with`` statement's context manager can be, not only the first one.
+A function returning one of several context managers, such as ``wave.open()``,
+bound the ``as`` target to the first return only, so pylint reported ``no-member``
+for methods of the others.
+
+Refs #9999
+Closes pylint-dev/pylint#10316

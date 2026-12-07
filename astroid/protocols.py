@@ -818,10 +818,26 @@ ExceptionGroup
 
 
 def _infer_context_manager(self, mgr, context):
-    try:
-        inferred = next(mgr.infer(context=context))
-    except StopIteration as e:
-        raise InferenceError(node=mgr) from e
+    """Infer what ``__enter__`` returns for every value ``mgr`` can infer to.
+
+    A value that is not a context manager yields ``Uninferable`` so the other
+    values are not taken as the whole answer; if no value is a context manager,
+    the first error is raised.
+    """
+    results = []
+    errors = []
+    for inferred in mgr.infer(context=context):
+        try:
+            results.extend(_infer_context_manager_value(self, mgr, inferred, context))
+        except InferenceError as exc:
+            errors.append(exc)
+            results.append(util.Uninferable)
+    if errors and len(errors) == len(results):
+        raise errors[0]
+    yield from results
+
+
+def _infer_context_manager_value(self, mgr, inferred, context):
     if isinstance(inferred, bases.Generator):
         # Check if it is decorated with contextlib.contextmanager.
         func = inferred.parent

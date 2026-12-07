@@ -2606,6 +2606,51 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         self.assertRaises(InferenceError, next, module["no_method"].infer())
         self.assertRaises(InferenceError, next, module["no_elts"].infer())
 
+    def test_inferring_with_statement_every_context_manager(self) -> None:
+        """Every value the context manager infers to is entered, not only the first.
+
+        https://github.com/pylint-dev/pylint/issues/10316
+        """
+        module = parse("""
+        class Reader:
+            def __enter__(self):
+                return self
+
+        class Writer:
+            def __enter__(self):
+                return self
+
+        def open_file(mode):
+            if mode == "r":
+                return Reader()
+            return Writer()
+
+        def maybe_open(mode):
+            if mode == "r":
+                return None
+            return Writer()
+
+        def never_open(mode):
+            if mode == "r":
+                return None
+            return 42
+
+        with open_file("w") as both:
+            pass
+        with maybe_open("w") as writer_or_unknown:
+            pass
+        with never_open("w") as nothing:
+            pass
+        """)
+        both = module["both"].inferred()
+        self.assertEqual([value.name for value in both], ["Reader", "Writer"])
+
+        writer_or_unknown = module["writer_or_unknown"].inferred()
+        self.assertIs(writer_or_unknown[0], util.Uninferable)
+        self.assertEqual(writer_or_unknown[1].name, "Writer")
+
+        self.assertRaises(InferenceError, next, module["nothing"].infer())
+
     def test_inferring_with_statement(self) -> None:
         module = parse("""
         class SelfContext(object):
