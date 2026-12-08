@@ -3596,6 +3596,43 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         self.assertIsInstance(inferred, Instance)
         self.assertEqual(inferred.name, "B")
 
+    def test_aug_op_builtin_subclass_returns_instance(self) -> None:
+        # In-place methods of builtin types return the instance itself.
+        for base, statement in (
+            ("list", "f += [1]"),
+            ("set", "f |= {1}"),
+            ("dict", "f |= {1: 2}"),
+            ("bytearray", "f *= 2"),
+        ):
+            with self.subTest(base=base):
+                ast_node = extract_node(
+                    f"class A({base}): pass\nf = A()\n{statement}\nf #@"
+                )
+                inferred = next(ast_node.infer())
+                self.assertIsInstance(inferred, Instance)
+                self.assertEqual(inferred.name, "A")
+
+    def test_aug_op_builtin_subclass_falls_back_to_binary_method(self) -> None:
+        # int has no __iadd__, so "+=" falls back to int.__add__, which
+        # does not return the subclass.
+        ast_node = extract_node("""
+        class I(int): pass
+        f = I()
+        f += 1
+        f #@
+        """)
+        self.assertIs(next(ast_node.infer()), util.Uninferable)
+
+    def test_aug_op_on_self_keeps_instance_attributes(self) -> None:
+        # https://github.com/pylint-dev/pylint/issues/10031
+        cls = extract_node("""
+        class Ints(set):  #@
+            def __init__(self):
+                self |= {0}
+                self.member = True
+        """)
+        self.assertIn("member", cls.instance_attrs)
+
     def test_aug_different_types_aug_not_implemented_rop_fallback(self) -> None:
         ast_node = extract_node("""
         class A(object):
