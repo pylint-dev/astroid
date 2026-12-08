@@ -1,0 +1,3 @@
+Infer the in-place operators of builtin types (``list.__iadd__``, ``set.__ior__``, ...) to the instance itself, so augmented assignments on subclasses of builtins no longer lose the instance.
+
+Closes pylint-dev/pylint#10031
