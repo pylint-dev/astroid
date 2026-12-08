@@ -1,0 +1,3 @@
+Keep the instance when the value passed to a builtin ``__new__`` (e.g. ``tuple.__new__(cls, sorted(arg))``) cannot be inferred.
+
+Closes pylint-dev/pylint#8876
