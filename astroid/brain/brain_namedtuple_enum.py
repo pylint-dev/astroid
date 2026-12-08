@@ -156,7 +156,8 @@ def infer_func_form(
         raise UseInferenceDefault from exc
 
     if not enum:
-        # namedtuple maps sys.intern(str()) over over field_names
+        # collections.namedtuple converts the typename and field names to strings.
+        name = str(name)
         attributes = [str(attr) for attr in attributes]
         # XXX this should succeed *unless* __str__/__repr__ is incorrect or throws
         # in which case we should not have inferred these values and raised earlier
