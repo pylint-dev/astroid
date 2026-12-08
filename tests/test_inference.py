@@ -4098,6 +4098,23 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         instance_A3 = next(ast_nodes6[4].infer())
         assert instance_A3._proxied.name == "A"
 
+    @staticmethod
+    def test_builtin_new_with_uninferable_value() -> None:
+        # https://github.com/pylint-dev/pylint/issues/8876
+        # The value argument failing to infer must not lose the instance.
+        ast_node = extract_node("""
+        class Bar(tuple):
+            def __new__(cls, iterable):
+                instance = super().__new__(cls, sorted(iterable))
+                instance.y = 1
+                return instance
+        Bar(("b", "a"))  #@
+        """)
+        inferred = next(ast_node.infer())
+        assert isinstance(inferred, Instance)
+        assert inferred._proxied.name == "Bar"
+        assert "y" in inferred._proxied.instance_attrs
+
         ast_nodes7 = extract_node("""
         import enum
         class A(enum.EnumMeta): pass

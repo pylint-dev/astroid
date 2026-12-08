@@ -532,7 +532,10 @@ class UnboundMethod(Proxy):
             if isinstance(caller.args[1], nodes.Const):
                 value = caller.args[1].value
             else:
-                inferred_arg = next(caller.args[1].infer(), None)
+                try:
+                    inferred_arg = next(caller.args[1].infer(), None)
+                except InferenceError:
+                    inferred_arg = None
                 if isinstance(inferred_arg, nodes.Const):
                     value = inferred_arg.value
             if value is not None:
