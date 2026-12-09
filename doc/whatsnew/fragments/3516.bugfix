@@ -1,0 +1,4 @@
+``numpy.generic`` now exposes ``__getitem__``, as it does at runtime.
+
+Refs #3516
+Closes pylint-dev/pylint#9590
