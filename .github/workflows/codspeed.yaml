@@ -61,7 +61,7 @@ jobs:
           pip install .
 
       - name: Run in-process benchmarks
-        uses: CodSpeedHQ/action@v5.8.0
+        uses: CodSpeedHQ/action@v5.8.1
         with:
           mode: simulation
           # Skip cold_lint here — it shells out to a subprocess that
@@ -94,7 +94,7 @@ jobs:
           pip install .
 
       - name: Run cold-start benchmarks
-        uses: CodSpeedHQ/action@v5.8.0
+        uses: CodSpeedHQ/action@v5.8.1
         with:
           mode: walltime
           run: pytest tests/benchmarks/ --codspeed -k "cold_lint"
