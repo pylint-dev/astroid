@@ -844,7 +844,6 @@ def _infer_context_manager(self, mgr, context):
             raise InferenceError(node=func) from e
 
     elif isinstance(inferred, bases.Instance):
-        # ``async with`` binds what ``__aenter__`` returns, not ``__enter__``.
         enter_name = "__aenter__" if isinstance(self, nodes.AsyncWith) else "__enter__"
         try:
             enter = next(inferred.igetattr(enter_name, context=context))
