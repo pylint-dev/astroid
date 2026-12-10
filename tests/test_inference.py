@@ -2842,6 +2842,35 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         """)
         assert next(node.infer()) is util.Uninferable
 
+    def test_inferring_async_with_decorated_context_managers(self) -> None:
+        """``async with`` needs ``asynccontextmanager``, ``with`` needs ``contextmanager``.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/1256
+        """
+        code = """
+        import contextlib
+
+        @contextlib.asynccontextmanager
+        async def async_fruit():
+            yield "apple"
+
+        @contextlib.contextmanager
+        def sync_fruit():
+            yield "banana"
+
+        async def main():
+            async with async_fruit() as fruit:
+                fruit #@
+            async with sync_fruit() as fruit:
+                fruit #@
+            with async_fruit() as fruit:
+                fruit #@
+        """
+        async_in_async, sync_in_async, async_in_sync = extract_node(code)
+        assert next(async_in_async.infer()).value == "apple"
+        assert next(sync_in_async.infer()) is util.Uninferable
+        assert next(async_in_sync.infer()) is util.Uninferable
+
     def test_unary_op_leaks_stop_iteration(self) -> None:
         node = extract_node("+[] #@")
         self.assertEqual(util.Uninferable, next(node.infer()))
