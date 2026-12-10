@@ -2,4 +2,4 @@ Calls to a user-defined function named ``namedtuple`` are no longer inferred as
 ``collections.namedtuple``. The call's target is now inferred and its qualified
 name checked, as was already done for ``Enum``.
 
-Refs #PRNUM
+Refs #3533
