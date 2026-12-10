@@ -2795,6 +2795,53 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         assert isinstance(context, nodes.FunctionDef)
         assert isinstance(value, nodes.Const)
 
+    def test_inferring_async_with_uses_aenter(self) -> None:
+        """``async with`` binds what ``__aenter__`` returns, not ``__enter__``.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/1256
+        """
+        code = """
+        import contextlib
+
+        class Both:
+            def __enter__(self):
+                return 1
+            async def __aenter__(self):
+                return "async"
+            async def __aexit__(self, *args):
+                pass
+
+        async def main():
+            async with contextlib.AsyncExitStack() as stack:
+                stack #@
+                stack.enter_async_context #@
+            async with Both() as both:
+                both #@
+            with Both() as sync_both:
+                sync_both #@
+        """
+        stack, enter_async_context, both, sync_both = extract_node(code)
+        inferred = next(stack.infer())
+        assert isinstance(inferred, Instance)
+        assert inferred.qname() == "contextlib.AsyncExitStack"
+        method = next(enter_async_context.infer())
+        assert isinstance(method, BoundMethod)
+        assert method.name == "enter_async_context"
+        assert next(both.infer()).value == "async"
+        assert next(sync_both.infer()).value == 1
+
+    def test_inferring_async_with_without_aenter(self) -> None:
+        node = extract_node("""
+        class SyncOnly:
+            def __enter__(self):
+                return self
+
+        async def main():
+            async with SyncOnly() as value:
+                value #@
+        """)
+        assert next(node.infer()) is util.Uninferable
+
     def test_unary_op_leaks_stop_iteration(self) -> None:
         node = extract_node("+[] #@")
         self.assertEqual(util.Uninferable, next(node.infer()))

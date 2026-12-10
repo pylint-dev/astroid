@@ -1,0 +1,5 @@
+The target of ``async with`` is now inferred from ``__aenter__`` instead of
+``__enter__``, so ``contextlib.AsyncExitStack()`` and other async context
+managers infer correctly.
+
+Closes #1256
