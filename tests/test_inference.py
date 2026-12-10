@@ -3170,7 +3170,9 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         set_comp = next(module["set_comp"].infer())
         self.assertEqual(set_comp, util.Uninferable)
         list_comp = next(module["list_comp"].infer())
-        self.assertEqual(list_comp, util.Uninferable)
+        self.assertIsInstance(list_comp, Instance)
+        self.assertEqual(list_comp.pytype(), "builtins.list")
+        self.assertEqual(list_comp.bool_value(), util.Uninferable)
         lambda_func = next(module["lambda_func"].infer())
         self.assertTrue(lambda_func)
         unbound_method = next(module["unbound_method"].infer())
@@ -4756,10 +4758,41 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         assert isinstance(inferred, nodes.Const)
         assert inferred.value == 123
 
+    def test_list_comprehension_infers_to_list(self) -> None:
+        node = extract_node("[fruit for fruit in basket]  #@")
+        inferred = node.inferred()
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], Instance)
+        assert inferred[0].pytype() == "builtins.list"
+
+    def test_list_comprehension_has_list_methods(self) -> None:
+        node = extract_node("[fruit for fruit in basket].append  #@")
+        inferred = node.inferred()
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], BoundMethod)
+        assert inferred[0].name == "append"
+
+    def test_list_comprehension_through_name(self) -> None:
+        node = extract_node("""
+        fruits = [fruit.upper() for fruit in ["apple", "banana"]]
+        fruits  #@
+        """)
+        inferred = node.inferred()
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], Instance)
+        assert inferred[0].pytype() == "builtins.list"
+
+    def test_subscript_of_list_with_unknown_items(self) -> None:
+        """``list.__getitem__`` is written in C, so the item is unknown."""
+        for code in ("[fruit for fruit in basket][0]", "list(basket)[0]"):
+            node = extract_node(code)
+            assert node.inferred() == [util.Uninferable]
+
     def test_uninferable_type_subscript(self) -> None:
         node = extract_node("[type for type in [] if type['id']]")
-        with self.assertRaises(InferenceError):
-            _ = next(node.infer())
+        assert isinstance(node, nodes.ListComp)
+        subscript = node.generators[0].ifs[0]
+        assert subscript.inferred() == [util.Uninferable]
 
 
 class GetattrTest(unittest.TestCase):
