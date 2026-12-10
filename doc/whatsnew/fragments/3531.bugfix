@@ -3,4 +3,5 @@ annotations are evaluated eagerly. A name that refers to an earlier property is
 no longer treated as a global import, so a missing attribute on the property can
 be detected. ``from __future__ import annotations`` is unchanged.
 
+Refs #3531
 Closes pylint-dev/pylint#8659
