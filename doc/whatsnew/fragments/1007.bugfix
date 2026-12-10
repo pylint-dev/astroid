@@ -1,0 +1,4 @@
+Treat class attributes replaced by a direct ``setattr()`` call in a
+``__set_name__`` hook as uninferable.
+
+Closes #1007
