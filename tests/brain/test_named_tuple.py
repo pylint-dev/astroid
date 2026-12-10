@@ -238,6 +238,23 @@ class NamedTupleTest(unittest.TestCase):
         inferred = next(node.infer())
         self.assertIs(util.Uninferable, inferred)  # would raise ValueError
 
+    def test_nonstring_typename_is_converted_to_str(self) -> None:
+        node = builder.extract_node("""
+        from collections import namedtuple
+        namedtuple(NotImplemented, "x")
+        """)
+        inferred = next(node.infer())
+        assert isinstance(inferred, nodes.ClassDef)
+        self.assertEqual(inferred.name, "NotImplemented")
+        self.assertIn("x", inferred.instance_attrs)
+
+    def test_falsey_nonstring_typename_is_not_a_valid_identifier(self) -> None:
+        node = builder.extract_node("""
+        from collections import namedtuple
+        namedtuple(0, "x")
+        """)
+        self.assertIs(next(node.infer()), util.Uninferable)
+
     def test_invalid_typename_does_not_crash_inference(self) -> None:
         node = builder.extract_node("""
         from collections import namedtuple
