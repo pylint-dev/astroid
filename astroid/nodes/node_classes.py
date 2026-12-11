@@ -4944,6 +4944,13 @@ class NamedExpr(_base_nodes.AssignTypeNode):
         self.target = target
         self.value = value
 
+    @decorators.raise_if_nothing_inferred
+    def _infer(
+        self, context: InferenceContext | None = None
+    ) -> Generator[InferenceResult]:
+        """An assignment expression evaluates to the value it assigns."""
+        yield from self.value.infer(context)
+
     assigned_stmts = protocols.named_expr_assigned_stmts
     """Returns the assigned statement (non inferred) according to the assignment type.
     See astroid/protocols.py for actual implementation.

@@ -540,6 +540,40 @@ def test_named_expr_inference() -> None:
     assert node.value == 1
 
 
+def test_named_expr_infers_to_its_value() -> None:
+    node = extract_node("print((fruit := 'apple'))  #@")
+    assert isinstance(node, nodes.Call)
+    inferred = node.args[0].inferred()
+    assert len(inferred) == 1
+    assert isinstance(inferred[0], nodes.Const)
+    assert inferred[0].value == "apple"
+
+
+def test_named_expr_attribute_assignment_updates_alias() -> None:
+    """An attribute set through ``(alias := obj).attr`` is visible on ``obj``."""
+    module = builder.parse("""
+    class Basket:
+        pass
+
+    basket = Basket()
+    (bag := basket).fruit = "apple"
+    basket.fruit
+    bag.fruit
+    """)
+    for statement in module.body[-2:]:
+        assert isinstance(statement, nodes.Expr)
+        inferred = statement.value.inferred()
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], nodes.Const)
+        assert inferred[0].value == "apple"
+
+
+def test_named_expr_undefined_value_raises() -> None:
+    node = extract_node("(fruit := missing)  #@")
+    with pytest.raises(InferenceError):
+        node.inferred()
+
+
 class TestPatternMatching:
     @staticmethod
     def test_assigned_stmts_match_mapping():
