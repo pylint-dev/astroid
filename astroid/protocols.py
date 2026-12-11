@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     _TupleListNodeT = TypeVar("_TupleListNodeT", nodes.Tuple, nodes.List)
 
 _CONTEXTLIB_MGR = "contextlib.contextmanager"
+_CONTEXTLIB_ASYNC_MGR = "contextlib.asynccontextmanager"
 
 _UNARY_OPERATORS: dict[str, Callable[[Any], Any]] = {
     "+": operator_mod.pos,
@@ -838,8 +839,11 @@ def _infer_context_manager(self, mgr, context):
 
 
 def _infer_context_manager_value(self, mgr, inferred, context):
+    is_async = isinstance(self, nodes.AsyncWith)
     if isinstance(inferred, bases.Generator):
-        # Check if it is decorated with contextlib.contextmanager.
+        # Check if it is decorated with contextlib.contextmanager, or with
+        # contextlib.asynccontextmanager for ``async with``.
+        expected_decorator = _CONTEXTLIB_ASYNC_MGR if is_async else _CONTEXTLIB_MGR
         func = inferred.parent
         if not func.decorators:
             raise InferenceError(
@@ -849,7 +853,7 @@ def _infer_context_manager_value(self, mgr, inferred, context):
         for decorator_node in func.decorators.nodes:
             decorator = next(decorator_node.infer(context=context), None)
             if isinstance(decorator, nodes.FunctionDef):
-                if decorator.qname() == _CONTEXTLIB_MGR:
+                if decorator.qname() == expected_decorator:
                     break
         else:
             # It doesn't interest us.
@@ -860,8 +864,9 @@ def _infer_context_manager_value(self, mgr, inferred, context):
             raise InferenceError(node=func) from e
 
     elif isinstance(inferred, bases.Instance):
+        enter_name = "__aenter__" if is_async else "__enter__"
         try:
-            enter = next(inferred.igetattr("__enter__", context=context))
+            enter = next(inferred.igetattr(enter_name, context=context))
         except (InferenceError, AttributeInferenceError, StopIteration) as exc:
             raise InferenceError(node=inferred) from exc
         if not isinstance(enter, bases.BoundMethod):
