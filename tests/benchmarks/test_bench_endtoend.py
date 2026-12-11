@@ -5,8 +5,9 @@
 """End-to-end benchmarks running astroid over real projects the way pylint
 does: parse, walk every node, and ``safe_infer`` the ones that matter
 (``Call``, ``Attribute``, ``Name``), plus a cold-start subprocess lint to
-catch import-time regressions the in-process benches cannot see, and a
-numpy-style module for the numpy brains.
+catch import-time regressions the in-process benches cannot see, a
+numpy-style module for the numpy brains, and a pathologically deep recursion
+through a class hierarchy, inferred without the inference budget.
 
 Projects and their pinned SHAs mirror pylint's primer corpus:
 https://github.com/pylint-dev/pylint/blob/main/tests/primer/packages_to_prime.json
@@ -25,6 +26,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 
 from astroid import helpers, manager, nodes
+from astroid.context import InferenceContext
 
 if TYPE_CHECKING:
     from pytest_codspeed import BenchmarkFixture
@@ -237,6 +239,101 @@ def numpy_module(tmp_path_factory: pytest.TempPathFactory) -> list[Path]:
     return [path]
 
 
+_DEEP_RECURSION_DEPTH = 200
+
+_DEEP_RECURSION_LEVEL_TEMPLATE = """
+
+class Level{index}(Level{parent}):
+    pass
+"""
+
+_DEEP_RECURSION_MODULE_TEMPLATE = '''\
+"""Class hierarchy for the pathologically deep recursion benchmark.
+
+A chain of {depth} classes under a diamond, and a property whose value is
+found by looking attributes up through all of them. It is the reproducer of
+https://github.com/pylint-dev/astroid/issues/3535: each lookup infers the
+bases of every class again.
+"""
+
+
+class Level0:
+    pass
+{levels}
+
+class Verify:
+    pass
+
+
+class Valid(Level{depth}, Verify):
+    pass
+
+
+class Image(Valid):
+    @property
+    def data(self):
+        return self.read()
+
+    def read(self):
+        return Record()
+
+
+class Table(Valid):
+    def read(self):
+        return Record()
+
+
+class Array:
+    def view(self):
+        return self
+
+
+class Record(Array):
+    pass
+
+
+class Groups(Image, Table):
+    @property
+    def data(self):
+        data = self.read()
+        data.columns = self.columns
+        return data
+
+    def check(self):
+        return self.data.view()
+'''
+
+
+@pytest.fixture(scope="session")
+def pathologically_deep_recursion_module(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> list[Path]:
+    """Module whose attribute lookups recurse through a deep class hierarchy."""
+    path = tmp_path_factory.mktemp("deep-recursion-bench") / "deep_recursion_module.py"
+    levels = "".join(
+        _DEEP_RECURSION_LEVEL_TEMPLATE.format(index=index, parent=index - 1)
+        for index in range(1, _DEEP_RECURSION_DEPTH + 1)
+    )
+    path.write_text(
+        _DEEP_RECURSION_MODULE_TEMPLATE.format(
+            depth=_DEEP_RECURSION_DEPTH, levels=levels
+        ),
+        encoding="utf-8",
+    )
+    return [path]
+
+
+@pytest.fixture
+def no_inference_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let each inference run to its end.
+
+    With the default budget an inference that costs too much is cut short and
+    gives ``Uninferable``: the benchmark would then measure where the cut
+    falls, not the work a complete answer takes.
+    """
+    monkeypatch.setattr(InferenceContext, "max_inferred", sys.maxsize)
+
+
 def test_bench_endtoend_cold_lint(
     benchmark: BenchmarkFixture, minimal_module: Path
 ) -> None:
@@ -272,3 +369,11 @@ def test_bench_endtoend_walk_infer_numpy(
 ) -> None:
     mgr = manager.AstroidManager()
     benchmark(_walk_and_infer, numpy_module, mgr)
+
+
+@pytest.mark.usefixtures("no_inference_budget")
+def test_bench_endtoend_pathologically_deep_recursion(
+    benchmark: BenchmarkFixture, pathologically_deep_recursion_module: list[Path]
+) -> None:
+    mgr = manager.AstroidManager()
+    benchmark(_walk_and_infer, pathologically_deep_recursion_module, mgr)
