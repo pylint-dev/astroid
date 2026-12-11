@@ -519,8 +519,9 @@ class Property(scoped_nodes.FunctionDef):
     def is_abstract(
         self, pass_is_abstract: bool = True, any_raise_is_abstract: bool = False
     ) -> bool:
-        # The synthetic property node has an empty body. Abstractness belongs
-        # to the getter, not to that empty shell.
+        # Lambda getters have no decorators or statement body.
+        if not isinstance(self.function, scoped_nodes.FunctionDef):
+            return False
         return self.function.is_abstract(
             pass_is_abstract=pass_is_abstract,
             any_raise_is_abstract=any_raise_is_abstract,

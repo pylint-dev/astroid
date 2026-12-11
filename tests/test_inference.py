@@ -7224,6 +7224,12 @@ def test_property_callable_inference() -> None:
     assert inferred.value == 42
 
 
+def test_lambda_property_is_not_abstract() -> None:
+    inferred = next(extract_node("property(lambda self: 42)").infer())
+    assert isinstance(inferred, objects.Property)
+    assert not inferred.is_abstract()
+
+
 def test_class_attribute_bound_to_foreign_lambda_method() -> None:
     """A class attribute bound to another class' lambda "method" infers to a
     bound method instead of raising: the method reaching ``_is_property``
