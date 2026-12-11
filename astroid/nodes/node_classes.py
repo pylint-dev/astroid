@@ -108,6 +108,37 @@ def unpack_infer(stmt, context: InferenceContext | None = None):
     return {"node": stmt, "context": context}
 
 
+def _operand_pairs(
+    left_iter: Iterator[InferenceResult], right_iter: Iterator[InferenceResult]
+) -> Iterator[tuple[InferenceResult, InferenceResult]]:
+    """Yield the pairs of the inferred values of two operands, lazily.
+
+    The pairs come in the order of ``itertools.product``, but ``product``
+    consumes both iterators entirely before its first pair. Here an operand
+    is only inferred as far as the caller iterates, and the right operand is
+    not inferred at all when the first value of the left one is
+    ``Uninferable``: the pair is then ``(Uninferable, Uninferable)``.
+
+    An operation stops at the first pair with an ``Uninferable`` operand, so
+    inferring further only costs time, a lot of it when the right operand
+    depends on the left one.
+    """
+    right_values: list[InferenceResult] = []
+    for index, left in enumerate(left_iter):
+        if isinstance(left, util.UninferableBase):
+            break
+        if index:
+            for right in right_values:
+                yield left, right
+            continue
+        for right in right_iter:
+            right_values.append(right)
+            yield left, right
+    else:
+        return
+    yield util.Uninferable, util.Uninferable
+
+
 def are_exclusive(stmt1, stmt2, exceptions: list[str] | None = None) -> bool:
     """return true if the two given statements are mutually exclusive
 
@@ -1535,7 +1566,7 @@ class BinOp(_base_nodes.OperatorNode):
         rhs_context = copy_context(context)
         lhs_iter = left.infer(context=lhs_context)
         rhs_iter = right.infer(context=rhs_context)
-        for lhs, rhs in itertools.product(lhs_iter, rhs_iter):
+        for lhs, rhs in _operand_pairs(lhs_iter, rhs_iter):
             if any(isinstance(value, util.UninferableBase) for value in (rhs, lhs)):
                 # Don't know how to process this.
                 yield util.Uninferable

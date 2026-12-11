@@ -8337,3 +8337,49 @@ def test_redefined_method_uses_last_definition() -> None:
     inferred = next(node.infer())
     assert isinstance(inferred, nodes.Const)
     assert inferred.value is True
+
+
+def test_binop_does_not_infer_right_operand_of_uninferable_left() -> None:
+    """The result is known without the right operand.
+
+    Inferring it anyway is costly when it depends on the left operand, see
+    https://github.com/pylint-dev/astroid/issues/3535.
+    """
+    node = extract_node("""
+        def func(unknown, other):
+            return unknown + other  #@
+    """)
+    binop = node.value
+    with patch.object(binop.right, "_infer") as right_infer:
+        assert binop.inferred() == [util.Uninferable]
+    right_infer.assert_not_called()
+
+
+def test_binop_stops_at_first_uninferable_right_value() -> None:
+    node = extract_node("""
+        def func(flag, unknown):
+            left = 1 if flag else 2
+            return left + unknown  #@
+    """)
+    assert node.value.inferred() == [util.Uninferable]
+
+
+def test_binop_combines_every_left_value_with_every_right_value() -> None:
+    node = extract_node("""
+        def func(flag):
+            left = 1 if flag else 2
+            right = 10 if flag else 20
+            return left + right  #@
+    """)
+    assert [inferred.value for inferred in node.value.inferred()] == [11, 21, 12, 22]
+
+
+def test_binop_stops_at_uninferable_left_value_after_a_known_one() -> None:
+    node = extract_node("""
+        def func(flag, unknown):
+            left = 1 if flag else unknown
+            return left + 10  #@
+    """)
+    inferred = node.value.inferred()
+    assert inferred[0].value == 11
+    assert inferred[1:] == [util.Uninferable]
