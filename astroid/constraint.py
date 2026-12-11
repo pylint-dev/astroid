@@ -472,6 +472,9 @@ a new attribute gives a node a ``__dict__`` of its own, and parents are far fewe
 """
 
 
+_LEAKY_CACHE: dict[nodes.NodeNG, dict] = {}
+
+
 def _add_guards_constraints(
     expr: _NameNodes,
     guards: tuple[nodes.If | nodes.Assert, ...],
@@ -516,10 +519,11 @@ def _preceding_guards(
     constrain it.
     """
     by_stmt: dict[nodes.NodeNG, dict[str, tuple[nodes.If | nodes.Assert, ...]]]
-    by_stmt = getattr(stmt.parent, _PRECEDING_GUARDS_ATTR, None)
+    # DO NOT MERGE: reintroduce the 4.4.0 leak to check the memory workflow fails.
+    by_stmt = _LEAKY_CACHE.get(stmt.parent)
     if by_stmt is None:
         by_stmt = {}
-        setattr(stmt.parent, _PRECEDING_GUARDS_ATTR, by_stmt)
+        _LEAKY_CACHE[stmt.parent] = by_stmt
     elif (cached := by_stmt.get(stmt)) is not None:
         return cached
     try:
