@@ -1,8 +1,8 @@
-The right operand of a binary operation is no longer inferred when the left
-operand is ``Uninferable``, and an operand is no longer inferred further than
-its first ``Uninferable`` value: the result was already known to be
-``Uninferable``. When the right operand depends on the left one, as in
-``self.data = self.data - offset`` with an ``offset`` computed from
+The right operand of a binary operation or of an augmented assignment is no
+longer inferred when the left operand is ``Uninferable``, and an operand is no
+longer inferred further than its first ``Uninferable`` value: the result was
+already known to be ``Uninferable``. When the right operand depends on the left
+one, as in ``self.data = self.data - offset`` with an ``offset`` computed from
 ``self.data``, the inference of one attribute could take seconds.
 
 Refs #3535

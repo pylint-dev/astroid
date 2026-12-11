@@ -8383,3 +8383,13 @@ def test_binop_stops_at_uninferable_left_value_after_a_known_one() -> None:
     inferred = node.value.inferred()
     assert inferred[0].value == 11
     assert inferred[1:] == [util.Uninferable]
+
+
+def test_augassign_does_not_infer_value_of_uninferable_target() -> None:
+    node = extract_node("""
+        def func(unknown, other):
+            unknown += other  #@
+    """)
+    with patch.object(node.value, "_infer") as value_infer:
+        assert node.inferred() == [util.Uninferable]
+    value_infer.assert_not_called()

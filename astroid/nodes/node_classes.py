@@ -1447,7 +1447,7 @@ class AugAssign(
         lhs_iter = self.target.infer_lhs(context=context)
         rhs_iter = self.value.infer(context=rhs_context)
 
-        for lhs, rhs in itertools.product(lhs_iter, rhs_iter):
+        for lhs, rhs in _operand_pairs(lhs_iter, rhs_iter):
             if any(isinstance(value, util.UninferableBase) for value in (rhs, lhs)):
                 # Don't know how to process this.
                 yield util.Uninferable
