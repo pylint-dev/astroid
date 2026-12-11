@@ -1938,9 +1938,21 @@ class Compare(NodeNG):
 
         ops = self.ops
         left_node = self.left
-        lhs = list(left_node.infer(context=context))
-        # should we break early if first element is uninferable?
+        if ops[0][0] in UNINFERABLE_OPS:
+            # The operands cannot change the result: do not infer them.
+            yield util.Uninferable
+            return
+        lhs = []
+        for value in left_node.infer(context=context):
+            if isinstance(value, util.UninferableBase):
+                # Neither can the rest of the left operand, nor the right one.
+                yield util.Uninferable
+                return
+            lhs.append(value)
         for op, right_node in ops:
+            if op in UNINFERABLE_OPS:
+                retval = util.Uninferable
+                break
             # eagerly evaluate rhs so that values can be reused as lhs
             rhs = list(right_node.infer(context=context))
             try:

@@ -8393,3 +8393,47 @@ def test_augassign_does_not_infer_value_of_uninferable_target() -> None:
     with patch.object(node.value, "_infer") as value_infer:
         assert node.inferred() == [util.Uninferable]
     value_infer.assert_not_called()
+
+
+@pytest.mark.parametrize("operator", ["is", "is not"])
+def test_compare_does_not_infer_operands_of_identity_test(operator: str) -> None:
+    """The result is ``Uninferable`` whatever the operands are."""
+    node = extract_node(f"""
+        def func(unknown, other):
+            return unknown {operator} other  #@
+    """)
+    compare = node.value
+    with (
+        patch.object(compare.left, "_infer") as left_infer,
+        patch.object(compare.ops[0][1], "_infer") as right_infer,
+    ):
+        assert compare.inferred() == [util.Uninferable]
+    left_infer.assert_not_called()
+    right_infer.assert_not_called()
+
+
+def test_compare_does_not_infer_right_operand_of_uninferable_left() -> None:
+    node = extract_node("""
+        def func(unknown, other):
+            return unknown < other  #@
+    """)
+    compare = node.value
+    with patch.object(compare.ops[0][1], "_infer") as right_infer:
+        assert compare.inferred() == [util.Uninferable]
+    right_infer.assert_not_called()
+
+
+def test_compare_does_not_infer_operand_after_identity_test_in_chain() -> None:
+    node = extract_node("""
+        def func(other):
+            return 1 < 2 is other  #@
+    """)
+    compare = node.value
+    with patch.object(compare.ops[1][1], "_infer") as last_infer:
+        assert compare.inferred() == [util.Uninferable]
+    last_infer.assert_not_called()
+
+
+def test_compare_chain_stops_before_identity_test_when_false() -> None:
+    node = extract_node("3 < 2 is None")
+    assert [inferred.value for inferred in node.inferred()] == [False]
