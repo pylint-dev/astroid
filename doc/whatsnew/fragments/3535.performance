@@ -1,0 +1,6 @@
+When inferring ``d = a + c``, astroid now stops as soon as ``a`` or ``c`` is
+``Uninferable``, since ``d`` will be ``Uninferable`` anyway. This cuts a lot of
+work on self-referential code: inferring ``self.data = self.data - offset``,
+where ``offset`` is itself computed from ``self.data``, could take seconds.
+
+Refs #3535
