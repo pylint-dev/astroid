@@ -2231,13 +2231,10 @@ class ClassDef(
         """
         if context is None:
             context = InferenceContext()
-        if not recurs:
-            yield from self._infer_ancestors(False, context)
-            return
-
         cached = self._ancestors_cache
         if (
-            cached is not None
+            recurs
+            and cached is not None
             and context.nodes_inferred <= context.max_inferred
             and not AstroidManager.builds_in_progress
             # Nodes compare by identity: any change to the bases is seen.
@@ -2248,7 +2245,7 @@ class ClassDef(
 
         # Only what a caller with nothing in its context sees is kept: the path
         # can cut a base short, and so can a module that is not complete yet.
-        keep = not (
+        keep = recurs and not (
             context.path
             or context.callcontext
             or context.boundnode
@@ -2258,28 +2255,15 @@ class ClassDef(
         )
         bases_before = tuple(self.bases)
         ancestors: list[ClassDef] = []
-        for ancestor in self._infer_ancestors(True, context):
-            ancestors.append(ancestor)
-            yield ancestor
-        if (
-            keep
-            and context.nodes_inferred <= context.max_inferred
-            and not AstroidManager.builds_in_progress
-            and not _depends_on_a_call(self)
-            and not any(_depends_on_a_call(ancestor) for ancestor in ancestors)
-        ):
-            self._ancestors_cache = (bases_before, tuple(ancestors))
-
-    def _infer_ancestors(
-        self, recurs: bool, context: InferenceContext
-    ) -> Generator[ClassDef]:
+        # The walk stays in this generator: a second one per class would halve
+        # the depth of the hierarchies that fit in the recursion limit.
         # FIXME: should be possible to choose the resolution order
         # FIXME: inference make infinite loops possible here
         yielded = {self}
         if not self.bases and self.qname() != "builtins.object":
             # This should always be a ClassDef (which we don't assert for)
-            yield builtin_lookup("object")[1][0]  # type: ignore[misc]
-            return
+            ancestors.append(builtin_lookup("object")[1][0])  # type: ignore[arg-type]
+            yield ancestors[0]
 
         for stmt in self.bases:
             with context.restore_path():
@@ -2294,6 +2278,7 @@ class ClassDef(
                             if baseobj in yielded:
                                 continue
                             yielded.add(baseobj)
+                            ancestors.append(baseobj)
                             yield baseobj
                         if not recurs:
                             continue
@@ -2304,9 +2289,18 @@ class ClassDef(
                             if grandpa in yielded:
                                 continue
                             yielded.add(grandpa)
+                            ancestors.append(grandpa)
                             yield grandpa
                 except InferenceError:
                     continue
+        if (
+            keep
+            and context.nodes_inferred <= context.max_inferred
+            and not AstroidManager.builds_in_progress
+            and not _depends_on_a_call(self)
+            and not any(_depends_on_a_call(ancestor) for ancestor in ancestors)
+        ):
+            self._ancestors_cache = (bases_before, tuple(ancestors))
 
     def local_attr_ancestors(
         self, name: str, context: InferenceContext | None = None

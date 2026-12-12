@@ -3153,9 +3153,9 @@ class TestAncestorsCache:
         assert cat._ancestors_cache is None
         assert self._names(cat) == ["Pet", "Animal", "object"]
         assert cat._ancestors_cache is not None
-        with patch.object(nodes.ClassDef, "_infer_ancestors") as infer_ancestors:
+        with patch.object(cat.bases[0], "infer") as infer_base:
             assert self._names(cat) == ["Pet", "Animal", "object"]
-        infer_ancestors.assert_not_called()
+        infer_base.assert_not_called()
 
     def test_direct_ancestors_are_not_cached(self) -> None:
         cat = self._cat()
@@ -3194,11 +3194,9 @@ class TestAncestorsCache:
         assert self._names(cat) == ["Pet", "Animal", "object"]
         context = InferenceContext()
         context.nodes_inferred = context.max_inferred + 1
-        with patch.object(
-            nodes.ClassDef, "_infer_ancestors", return_value=iter(())
-        ) as infer_ancestors:
+        with patch.object(cat.bases[0], "infer", return_value=iter(())) as infer_base:
             assert self._names(cat, context=context) == []
-        infer_ancestors.assert_called_once()
+        infer_base.assert_called_once()
 
     def test_nothing_is_kept_while_a_module_is_built(self) -> None:
         cat = self._cat()
@@ -3212,10 +3210,22 @@ class TestAncestorsCache:
         assert self._names(cat) == ["Pet", "Animal", "object"]
         with AstroidManager().building():
             with patch.object(
-                nodes.ClassDef, "_infer_ancestors", return_value=iter(())
-            ) as infer_ancestors:
+                cat.bases[0], "infer", return_value=iter(())
+            ) as infer_base:
                 assert self._names(cat) == []
-        infer_ancestors.assert_called_once()
+        infer_base.assert_called_once()
+
+    def test_deep_hierarchy_fits_in_the_recursion_limit(self) -> None:
+        """The walk must not take more than one frame per class of a chain."""
+        depth = 600
+        module = builder.parse(
+            "class Level0: ...\n"
+            + "\n".join(
+                f"class Level{index}(Level{index - 1}): ..."
+                for index in range(1, depth)
+            )
+        )
+        assert len(self._names(module[f"Level{depth - 1}"])) == depth
 
     def test_class_made_by_a_function_is_not_cached(self) -> None:
         kitten, cat = builder.extract_node("""
