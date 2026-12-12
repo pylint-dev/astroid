@@ -3035,6 +3035,55 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         assert next(from_agen.infer()) is util.Uninferable
         assert next(from_unknown.infer()) is util.Uninferable
 
+    @pytest.mark.xfail(
+        reason="A coroutine bound to a name already infers as the awaited "
+        "value, which is then unwrapped through ``__await__`` a second time",
+        strict=True,
+    )
+    def test_inferring_await_coroutine_variable_returning_awaitable(self) -> None:
+        """``await`` on a stored coroutine must not unwrap its result again.
+
+        ``await fetch_awaitable()`` and ``coro = fetch_awaitable(); await coro``
+        both evaluate to the ``Awaitable`` instance returned by the function.
+        """
+        node = extract_node("""
+        class Awaitable:
+            def __await__(self):
+                yield
+                return "inner"
+
+        async def fetch_awaitable():
+            return Awaitable()
+
+        async def main():
+            coro = fetch_awaitable()
+            await coro #@
+        """)
+        (inferred,) = node.infer()
+        assert isinstance(inferred, Instance)
+        assert inferred.qname() == ".Awaitable"
+
+    @pytest.mark.xfail(
+        reason="An instance whose ``__await__`` cannot be found is yielded "
+        "unchanged even when its class has unknown bases",
+        strict=True,
+    )
+    def test_inferring_await_instance_with_unknown_bases(self) -> None:
+        """``await`` on an instance whose ``__await__`` may be inherited from
+        an unknown base (e.g. a C-implemented ``asyncio.Future``) is not the
+        instance itself.
+        """
+        node = extract_node("""
+        from unknown_module import Base
+
+        class Future(Base):
+            pass
+
+        async def main():
+            await Future() #@
+        """)
+        assert next(node.infer()) is util.Uninferable
+
     def test_unary_op_leaks_stop_iteration(self) -> None:
         node = extract_node("+[] #@")
         self.assertEqual(util.Uninferable, next(node.infer()))
