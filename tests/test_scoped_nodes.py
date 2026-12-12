@@ -2765,6 +2765,10 @@ def test_type_subclass_call_result_without_caller() -> None:
         pass
     """),
         textwrap.dedent("""
+    def name(a, /, b, c, d=3, e=4, f=5, *args, **kwargs):
+        pass
+    """),
+        textwrap.dedent("""
     def __init__(self, other=(), /, **kw):
         pass
     """),
