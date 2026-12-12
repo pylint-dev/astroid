@@ -501,12 +501,18 @@ class TreeRebuilder:
 
     def _save_assignment(self, node: nodes.AssignName | nodes.DelName) -> None:
         """Save assignment situation since node.parent is not available yet."""
+        assert node.parent
+        assert node.name
         if self._global_names and node.name in self._global_names[-1]:
-            node.root().set_local(node.name, node)
-        else:
-            assert node.parent
-            assert node.name
-            node.parent.set_local(node.name, node)
+            scope = (
+                node.frame()
+                if isinstance(node.parent, nodes.NamedExpr)
+                else node.scope()
+            )
+            if not isinstance(scope, (nodes.Lambda, nodes.ComprehensionScope)):
+                node.root().set_local(node.name, node)
+                return
+        node.parent.set_local(node.name, node)
 
     def visit_arg(self, node: ast.arg, parent: nodes.NodeNG) -> nodes.AssignName:
         """Visit an arg node by returning a fresh AssignName instance."""
@@ -872,9 +878,13 @@ class TreeRebuilder:
                 metaclass = self.visit(keyword, newnode).value
                 break
         decorators = self.visit_decorators(node, newnode)
+        bases = [self.visit(child, newnode) for child in node.bases]
+        self._global_names.append({})
+        body = [self.visit(child, newnode) for child in node.body]
+        self._global_names.pop()
         newnode.postinit(
-            [self.visit(child, newnode) for child in node.bases],
-            [self.visit(child, newnode) for child in node.body],
+            bases,
+            body,
             decorators,
             metaclass=metaclass,
             keywords=[
