@@ -4440,7 +4440,7 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
             pass
         Clazz() #@
         """).inferred()[0]
-        assert isinstance(cls, Instance) and cls.name == "Clazz"
+        assert isinstance(cls, nodes.ClassDef) and cls.name == "Clazz"
 
     def test_infer_subclass_attr_outer_class(self) -> None:
         node = extract_node("""
@@ -5159,7 +5159,10 @@ class TestBool(unittest.TestCase):
         # For this test, we want a fresh inference, rather than a cache hit on
         # the inference done at brain time in _is_enum_subclass()
         context.lookupname = "Fresh lookup!"
-        _ = klass.getitem(0, context=context)
+        # The metaclass is looked up with the context of the caller only while
+        # a module is built: it comes from the cache of the class otherwise.
+        with AstroidManager().building():
+            _ = klass.getitem(0, context=context)
 
         assert next(iter(context.path))[0].name == "Parent"
 

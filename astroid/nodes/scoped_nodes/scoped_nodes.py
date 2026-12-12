@@ -15,7 +15,7 @@ import itertools
 import os
 from collections.abc import Generator, Iterable, Iterator, Sequence
 from functools import cached_property, lru_cache
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, Self
+from typing import TYPE_CHECKING, ClassVar, Literal, NoReturn, Self
 
 from astroid import bases, protocols, util
 from astroid.const import PY314_PLUS
@@ -59,8 +59,13 @@ if TYPE_CHECKING:
 
 ITER_METHODS = ("__iter__", "__getitem__")
 EXCEPTION_BASE_CLASSES = frozenset({"Exception", "BaseException"})
-_SENTINEL: Any = object()
-_COMPUTING_METACLASS: Any = object()
+_MetaclassCache = tuple[
+    tuple["SuccessfulInferenceResult", ...],
+    "NodeNG | None",
+    "SuccessfulInferenceResult | None",
+]
+_METACLASS_LOOKUP_RUNNING: _MetaclassCache = ((), None, None)
+"""What ``ClassDef._metaclass_cache`` holds while the metaclass is looked up."""
 BUILTIN_DESCRIPTORS = frozenset(
     {"classmethod", "staticmethod", "builtins.classmethod", "builtins.staticmethod"}
 )
@@ -1825,6 +1830,20 @@ def _class_type(
     return klass._type
 
 
+def _depends_on_a_call(klass: ClassDef) -> bool:
+    """Whether the class is defined in a function.
+
+    Its bases can then come from the arguments of the function, so they are
+    not the same for every caller.
+    """
+    parent = klass.parent
+    while parent is not None:
+        if isinstance(parent, (FunctionDef, Lambda)):
+            return True
+        parent = parent.parent
+    return False
+
+
 def get_wrapping_class(node: NodeNG) -> ClassDef | None:
     """Get the class that wraps the given node.
 
@@ -1879,6 +1898,11 @@ class ClassDef(
     _type: Literal["class", "exception", "metaclass"] | None = None
     _metaclass: NodeNG | None = None
     _metaclass_hack = False
+    _metaclass_cache: _MetaclassCache | None = None
+    """The bases and the ``metaclass`` keyword this class had when its metaclass
+    was looked up, and the metaclass found."""
+    _metaclass_lookups_cut: ClassVar[int] = 0
+    """How many lookups were cut short because they needed their own result."""
     hide = False
     type = property(
         _class_type,
@@ -2739,32 +2763,67 @@ class ClassDef(
     def _find_metaclass(
         self, seen: set[ClassDef] | None = None, context: InferenceContext | None = None
     ) -> SuccessfulInferenceResult | None:
-        # Cache the no-context result on the instance. Re-entry during
-        # computation (cyclic class hierarchies) is treated as the cycle
-        # break that ``seen`` provides in the slow path.
-        cache_key = context is None
-        if cache_key:
-            cached = self.__dict__.get("_cached_find_metaclass", _SENTINEL)
-            if cached is _COMPUTING_METACLASS:
-                return None
-            if cached is not _SENTINEL:
-                return cached
-            self.__dict__["_cached_find_metaclass"] = _COMPUTING_METACLASS
+        # The cache holds what a caller with no context sees. It is left alone
+        # while a module is being built or transformed, and once the inference
+        # budget of the caller is spent: the answer is then cut short.
+        use_cache = not AstroidManager.builds_in_progress and (
+            context is None or context.nodes_inferred <= context.max_inferred
+        )
+        if use_cache:
+            cached = self._metaclass_cache
+            running = cached is _METACLASS_LOOKUP_RUNNING
+            if cached is not None and not running:
+                # Nodes compare by identity: any change to the bases is seen.
+                if cached[0] == tuple(self.bases) and cached[1] is self._metaclass:
+                    return cached[2]
+                self._metaclass_cache = None
+            if context is None:
+                if running:
+                    # The lookup needs its own result: nothing that is being
+                    # looked up right now is complete.
+                    ClassDef._metaclass_lookups_cut += 1
+                    return None
+            elif not running and not _depends_on_a_call(self):
+                # Most callers come with a context. Look the metaclass up
+                # without it first, so that all of them share the result.
+                self._find_metaclass()
+                cached = self._metaclass_cache
+                if cached is not None:
+                    return cached[2]
 
         if seen is None:
             seen = set()
         seen.add(self)
 
-        klass = self.declared_metaclass(context=context)
-        if klass is None:
-            for parent in self.ancestors(context=context):
-                if parent not in seen:
-                    klass = parent._find_metaclass(seen)
-                    if klass is not None:
-                        break
+        keep = use_cache and context is None
+        # ``ancestors`` would create it: this one tells if the budget was spent.
+        walk_context = InferenceContext() if context is None else context
+        bases_before = tuple(self.bases)
+        lookups_cut = ClassDef._metaclass_lookups_cut
+        parents: list[ClassDef] = []
+        if keep:
+            self._metaclass_cache = _METACLASS_LOOKUP_RUNNING
+        try:
+            klass = self.declared_metaclass(context=context)
+            if klass is None:
+                for parent in self.ancestors(context=walk_context):
+                    parents.append(parent)
+                    if parent not in seen:
+                        klass = parent._find_metaclass(seen)
+                        if klass is not None:
+                            break
+        finally:
+            if keep:
+                self._metaclass_cache = None
 
-        if cache_key:
-            self.__dict__["_cached_find_metaclass"] = klass
+        if (
+            keep
+            and walk_context.nodes_inferred <= walk_context.max_inferred
+            and lookups_cut == ClassDef._metaclass_lookups_cut
+            and not _depends_on_a_call(self)
+            and not any(_depends_on_a_call(parent) for parent in parents)
+        ):
+            self._metaclass_cache = (bases_before, self._metaclass, klass)
         return klass
 
     def metaclass(

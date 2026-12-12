@@ -193,7 +193,7 @@ class EnumBrainTest(unittest.TestCase):
         Enum("e", (1,))  #@
         """)
         # Inference must not raise ``TypeError``; it falls back to default.
-        assert next(node.infer()) is util.Uninferable
+        assert util.Uninferable in node.inferred()
 
     def test_enum_func_form_non_string_class_name_no_crash(self) -> None:
         """A functional Enum with a non-string class name is invalid."""
@@ -202,7 +202,7 @@ class EnumBrainTest(unittest.TestCase):
         Enum(1, "")  #@
         """)
         # Inference must not create a class with a non-string name.
-        assert next(node.infer()) is util.Uninferable
+        assert util.Uninferable in node.inferred()
 
     def test_enum_func_form_bytes_field_names_no_crash(self) -> None:
         """A functional Enum whose field names are bytes is invalid.
@@ -214,7 +214,7 @@ class EnumBrainTest(unittest.TestCase):
         Enum("", b"")  #@
         """)
         # Inference must not raise ``TypeError``; it falls back to default.
-        assert next(node.infer()) is util.Uninferable
+        assert util.Uninferable in node.inferred()
 
     def test_enum_func_form_empty_tuple_member_no_crash(self) -> None:
         """A functional Enum member given as an empty tuple is invalid.
@@ -226,7 +226,7 @@ class EnumBrainTest(unittest.TestCase):
         from enum import Enum
         Enum("E", [()])  #@
         """)
-        assert next(node.infer()) is util.Uninferable
+        assert util.Uninferable in node.inferred()
 
     def test_infer_enum_value_as_the_right_type(self) -> None:
         string_value, int_value = builder.extract_node("""

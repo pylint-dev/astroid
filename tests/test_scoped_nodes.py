@@ -45,8 +45,10 @@ from astroid.exceptions import (
     TooManyLevelsError,
 )
 from astroid.manager import AstroidManager
-from astroid.nodes.scoped_nodes import scoped_nodes as _scoped_nodes
-from astroid.nodes.scoped_nodes.scoped_nodes import _is_metaclass
+from astroid.nodes.scoped_nodes.scoped_nodes import (
+    _METACLASS_LOOKUP_RUNNING,
+    _is_metaclass,
+)
 
 from . import resources
 
@@ -3049,72 +3051,188 @@ class StubScopedNodeTest(unittest.TestCase):
         assert results == [util.Uninferable]
 
 
-class TestFindMetaclassCaching:
-    """Regression tests for the ``ClassDef._find_metaclass()`` per-instance cache."""
+class TestMetaclassCache:
+    """``ClassDef.metaclass()`` keeps its answer when every caller gets the same one."""
 
     @staticmethod
-    def test_cached_result_reused_on_second_call() -> None:
-        """A second no-context call returns the cached metaclass result."""
-        klass = extract_node("""
-            import abc
-            class WithMeta(metaclass=abc.ABCMeta):  #@
-                pass
+    def _child() -> nodes.ClassDef:
+        return builder.extract_node("""
+        class Meta(type): ...
+        class Parent(metaclass=Meta): ...
+        class Child(Parent): ...  #@
         """)
-        first = klass.metaclass()
-        assert isinstance(first, nodes.ClassDef)
-        cached = klass.__dict__["_cached_find_metaclass"]
-        assert cached is first
-        second = klass.metaclass()
-        assert second is first
-        assert klass.__dict__["_cached_find_metaclass"] is cached
 
     @staticmethod
-    def test_none_result_is_cached() -> None:
-        """A class with no metaclass caches ``None`` so the MRO walk runs once."""
-        klass = extract_node("""
-            class Plain:  #@
-                pass
-        """)
-        assert klass.metaclass() is None
-        # ``None`` is stored explicitly so the next call short-circuits
-        # without re-walking ancestors.
-        assert "_cached_find_metaclass" in klass.__dict__
-        assert klass.__dict__["_cached_find_metaclass"] is None
+    def _spent_context() -> InferenceContext:
+        context = InferenceContext()
+        context.nodes_inferred = context.max_inferred + 1
+        return context
 
-    @staticmethod
-    def test_context_argument_bypasses_cache() -> None:
-        """Calls with an explicit context skip the cache entirely."""
-        klass = extract_node("""
-            import abc
-            class WithMeta(metaclass=abc.ABCMeta):  #@
-                pass
-        """)
-        ctx = InferenceContext()
-        result = klass._find_metaclass(context=ctx)
-        assert isinstance(result, nodes.ClassDef)
-        # The cache key is ``context is None`` — passing a context must
-        # neither read nor write the instance cache.
-        assert "_cached_find_metaclass" not in klass.__dict__
+    def test_second_call_is_served_from_the_cache(self) -> None:
+        child = self._child()
+        assert child._metaclass_cache is None
+        meta = child.metaclass()
+        assert meta.name == "Meta"
+        assert child._metaclass_cache is not None
+        with patch.object(nodes.ClassDef, "declared_metaclass") as declared_metaclass:
+            assert child.metaclass() is meta
+        declared_metaclass.assert_not_called()
 
-    @staticmethod
-    def test_reentry_through_sentinel_returns_none() -> None:
-        """Recursive re-entry while computing returns ``None`` to break the cycle.
+    def test_class_without_metaclass_is_cached(self) -> None:
+        parent = builder.extract_node("class Parent: ...")
+        assert parent.metaclass() is None
+        with patch.object(nodes.ClassDef, "declared_metaclass") as declared_metaclass:
+            assert parent.metaclass() is None
+        declared_metaclass.assert_not_called()
 
-        Manually parking the ``_COMPUTING_METACLASS`` sentinel on the
-        instance and then calling ``_find_metaclass()`` simulates the
-        cyclic class hierarchy case where the walk re-enters the same
-        node before its result is finalized.
-        """
-        klass = extract_node("""
-            class Plain:  #@
-                pass
+    def test_parents_are_cached_by_the_lookup_of_the_child(self) -> None:
+        child = self._child()
+        child.metaclass()
+        assert child.root()["Parent"]._metaclass_cache is not None
+
+    def test_caller_with_a_context_fills_the_cache(self) -> None:
+        child = self._child()
+        context = InferenceContext()
+        context.path.add((child, None))
+        meta = child.metaclass(context=context)
+        assert meta.name == "Meta"
+        assert child._metaclass_cache is not None
+        # The lookup was done apart from the caller.
+        assert context.path == {(child, None)}
+        assert not context.nodes_inferred
+        with patch.object(nodes.ClassDef, "declared_metaclass") as declared_metaclass:
+            assert child.metaclass(context=context) is meta
+        declared_metaclass.assert_not_called()
+
+    def test_new_bases_are_seen(self) -> None:
+        child = self._child()
+        assert child.metaclass().name == "Meta"
+        child.bases = [builder.extract_node("int")]
+        assert child.metaclass() is None
+        assert child._metaclass_cache is not None
+
+    def test_new_metaclass_keyword_is_seen(self) -> None:
+        child = self._child()
+        assert child.metaclass().name == "Meta"
+        child._metaclass = builder.extract_node("type")
+        assert child.metaclass(context=InferenceContext()).name == "type"
+
+    def test_spent_budget_does_not_fill_the_cache(self) -> None:
+        child = self._child()
+        child.metaclass(context=self._spent_context())
+        assert child._metaclass_cache is None
+
+    def test_spent_budget_is_not_served_from_the_cache(self) -> None:
+        child = self._child()
+        assert child.metaclass().name == "Meta"
+        parent = child.root()["Parent"]
+        with patch.object(
+            nodes.ClassDef, "declared_metaclass", return_value=parent
+        ) as declared_metaclass:
+            assert child.metaclass(context=self._spent_context()) is parent
+        declared_metaclass.assert_called_once()
+
+    def test_budget_spent_during_the_lookup_does_not_fill_the_cache(self) -> None:
+        child = self._child()
+        with patch.object(InferenceContext, "max_inferred", -1):
+            assert child.metaclass() is None
+        assert child._metaclass_cache is None
+        assert child.metaclass(context=InferenceContext()).name == "Meta"
+        assert child._metaclass_cache is not None
+
+    def test_nothing_is_kept_while_a_module_is_built(self) -> None:
+        child = self._child()
+        with AstroidManager().building():
+            assert child.metaclass().name == "Meta"
+            assert child.metaclass(context=InferenceContext()).name == "Meta"
+        assert child._metaclass_cache is None
+        assert child.root()["Parent"]._metaclass_cache is None
+        assert AstroidManager.builds_in_progress == 0
+
+    def test_cache_is_not_served_while_a_module_is_built(self) -> None:
+        child = self._child()
+        assert child.metaclass().name == "Meta"
+        with AstroidManager().building():
+            with patch.object(
+                nodes.ClassDef, "declared_metaclass", return_value=None
+            ) as declared_metaclass:
+                child.metaclass()
+        declared_metaclass.assert_called()
+
+    def test_class_made_by_a_function_is_not_cached(self) -> None:
+        child, parent = builder.extract_node("""
+        class Meta(type): ...
+        def make_parent(meta):
+            class Parent(metaclass=meta): ...
+            return Parent
+        class Child(make_parent(Meta)): ...  #@
+        Child.__bases__[0]  #@
         """)
-        klass.__dict__["_cached_find_metaclass"] = _scoped_nodes._COMPUTING_METACLASS
-        try:
-            assert klass._find_metaclass() is None
-        finally:
-            # Don't leave the sentinel parked on the cached node.
-            klass.__dict__.pop("_cached_find_metaclass", None)
+        parent = next(parent.infer())
+        assert parent.metaclass() is None
+        assert parent.metaclass(context=InferenceContext()) is None
+        assert parent._metaclass_cache is None
+        assert child.metaclass() is None
+        assert child.metaclass(context=InferenceContext()) is None
+        assert child._metaclass_cache is None
+
+    def test_lookup_that_needs_its_own_result_is_not_cached(self) -> None:
+        child = self._child()
+
+        def declared_metaclass(
+            klass: nodes.ClassDef, context: InferenceContext | None = None
+        ) -> None:
+            assert child._find_metaclass() is None
+
+        with patch.object(nodes.ClassDef, "declared_metaclass", declared_metaclass):
+            assert child.metaclass() is None
+        assert child._metaclass_cache is None
+        assert child.root()["Parent"]._metaclass_cache is None
+        assert child.metaclass().name == "Meta"
+
+    def test_caller_with_a_context_during_the_lookup_does_not_start_another(
+        self,
+    ) -> None:
+        child = self._child()
+        original = nodes.ClassDef.declared_metaclass
+        running: list[bool] = []
+
+        def is_running() -> bool:
+            return child._metaclass_cache is _METACLASS_LOOKUP_RUNNING
+
+        def declared_metaclass(
+            klass: nodes.ClassDef, context: InferenceContext | None = None
+        ) -> nodes.NodeNG | None:
+            if not running:
+                running.append(is_running())
+                child.metaclass(context=InferenceContext())
+                running.append(is_running())
+            return original(klass, context)
+
+        with patch.object(nodes.ClassDef, "declared_metaclass", declared_metaclass):
+            assert child.metaclass().name == "Meta"
+        assert running == [True, True]
+        assert not is_running()
+
+    def test_lookup_can_run_again_after_an_error(self) -> None:
+        child = self._child()
+        with patch.object(
+            nodes.ClassDef, "declared_metaclass", side_effect=RecursionError
+        ):
+            with pytest.raises(RecursionError):
+                child.metaclass()
+        assert child.metaclass().name == "Meta"
+
+    def test_metaclass_method_gets_the_class(self) -> None:
+        """Every lookup in a chain of inference gets the same metaclass."""
+        inferred = builder.extract_node("""
+        class Meta(type):
+            def __call__(cls):
+                return cls.__new__(cls)
+        class Child(metaclass=Meta): ...
+        Child()  #@
+        """).inferred()
+        assert [(type(node), node.name) for node in inferred] == [(Instance, "Child")]
 
 
 class TestFrameNodes:
