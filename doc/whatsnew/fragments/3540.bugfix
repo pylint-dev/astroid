@@ -1,1 +1,3 @@
 ``await`` expressions are now inferred: awaiting a call to an ``async def`` function infers as the value it returns, and awaiting an instance with ``__await__`` infers as the return value of the iterator it returns. Previously the awaited value was always uninferable.
+
+Refs #3540
