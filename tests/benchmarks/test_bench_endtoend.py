@@ -6,8 +6,9 @@
 does: parse, walk every node, and ``safe_infer`` the ones that matter
 (``Call``, ``Attribute``, ``Name``), plus a cold-start subprocess lint to
 catch import-time regressions the in-process benches cannot see, a
-numpy-style module for the numpy brains, and a pathologically deep recursion
-through a class hierarchy, inferred without the inference budget.
+numpy-style module for the numpy brains, and two pathological modules inferred
+without the inference budget: a deep recursion through a class hierarchy, and
+an attribute computed from itself.
 
 Projects and their pinned SHAs mirror pylint's primer corpus:
 https://github.com/pylint-dev/pylint/blob/main/tests/primer/packages_to_prime.json
@@ -323,6 +324,60 @@ def pathologically_deep_recursion_module(
     return [path]
 
 
+_CYCLIC_DATA_FLOW_METHODS = 5
+
+_CYCLIC_DATA_FLOW_METHOD_TEMPLATE = """
+    def rescale_{index}(self):
+        low = self.data.min()
+        high = self.data.max()
+        zero = (high + low) / 2
+        factor = (high - low) / {divisor}
+        self.data = self.data - zero
+        self.data = self.data / factor
+"""
+
+_CYCLIC_DATA_FLOW_MODULE_TEMPLATE = '''\
+"""Attribute computed from itself, for the cyclic data flow benchmark.
+
+``data`` is assigned in {methods} methods, each time from operands that are
+themselves computed from ``data``. It is the second case of
+https://github.com/pylint-dev/astroid/issues/3535, found in
+``astropy.io.fits``: inferring ``data`` follows every path through these
+assignments, and their number is multiplied by four with each method.
+"""
+
+
+class Image:
+    def __init__(self, data):
+        self.data = data
+{rescale_methods}
+    def has_data(self):
+        return self.data is not None
+
+    def checksum(self):
+        if self.has_data():
+            return self.data.sum() + self.data.size
+        return 0
+'''
+
+
+@pytest.fixture(scope="session")
+def cyclic_data_flow_module(tmp_path_factory: pytest.TempPathFactory) -> list[Path]:
+    """Module whose attribute is assigned from values computed from itself."""
+    path = tmp_path_factory.mktemp("cyclic-data-flow-bench") / "cyclic_data_flow.py"
+    rescale_methods = "".join(
+        _CYCLIC_DATA_FLOW_METHOD_TEMPLATE.format(index=index, divisor=index + 2)
+        for index in range(_CYCLIC_DATA_FLOW_METHODS)
+    )
+    path.write_text(
+        _CYCLIC_DATA_FLOW_MODULE_TEMPLATE.format(
+            methods=_CYCLIC_DATA_FLOW_METHODS, rescale_methods=rescale_methods
+        ),
+        encoding="utf-8",
+    )
+    return [path]
+
+
 @pytest.fixture
 def no_inference_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     """Let each inference run to its end.
@@ -377,3 +432,11 @@ def test_bench_endtoend_pathologically_deep_recursion(
 ) -> None:
     mgr = manager.AstroidManager()
     benchmark(_walk_and_infer, pathologically_deep_recursion_module, mgr)
+
+
+@pytest.mark.usefixtures("no_inference_budget")
+def test_bench_endtoend_cyclic_data_flow(
+    benchmark: BenchmarkFixture, cyclic_data_flow_module: list[Path]
+) -> None:
+    mgr = manager.AstroidManager()
+    benchmark(_walk_and_infer, cyclic_data_flow_module, mgr)
