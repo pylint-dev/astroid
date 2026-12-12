@@ -545,6 +545,32 @@ class AstroidManagerTest(resources.SysPathSetup, unittest.TestCase):
         finally:
             self.manager._mod_file_cache.pop(key, None)
 
+    def test_file_from_module_name_cached_exception_chain_has_no_traceback(
+        self,
+    ) -> None:
+        """Nothing the cached exception refers to may hold a stack either.
+
+        The ``ImportError`` kept in the cached exception was raised while the
+        ``KeyError`` of the cache miss was being handled: it kept that
+        ``KeyError``, whose traceback holds the frame of every caller.
+        """
+        modname = "unhandledModuleWithoutTracebackInChain"
+        key = (modname, None)
+        try:
+            with self.assertRaises(AstroidBuildingError):
+                self.manager.file_from_module_name(modname, None)
+            cached = self.manager._mod_file_cache[key]
+            assert isinstance(cached, AstroidImportError)
+            pending: list[BaseException | None] = [cached, cached.error]
+            while pending:
+                error = pending.pop()
+                if error is None:
+                    continue
+                self.assertIsNone(error.__traceback__, repr(error))
+                pending += [error.__context__, error.__cause__]
+        finally:
+            self.manager._mod_file_cache.pop(key, None)
+
     def test_ast_from_module(self) -> None:
         ast = self.manager.ast_from_module(unittest)
         self.assertEqual(ast.pure_python, True)

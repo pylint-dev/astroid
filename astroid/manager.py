@@ -339,9 +339,10 @@ class AstroidManager:
         self, modname: str, contextfile: str | None
     ) -> spec.ModuleSpec:
         cache_key = (modname, contextfile)
-        try:
-            cached = self._mod_file_cache[cache_key]
-        except KeyError:
+        # Not a lookup that raises ``KeyError``: the ``ImportError`` kept below would
+        # hold it as its ``__context__``, and with it the stack of the caller.
+        cached = self._mod_file_cache.get(cache_key)
+        if cached is None:
             try:
                 module_spec = file_info_from_modpath(
                     modname.split("."), context_file=contextfile
