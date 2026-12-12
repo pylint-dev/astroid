@@ -111,12 +111,49 @@ class IOBrainTest(unittest.TestCase):
             sys.{name}
             """)
             inferred = next(node.infer())
-            buffer_attr = next(inferred.igetattr("buffer"))
-            self.assertIsInstance(buffer_attr, astroid.Instance)
-            self.assertEqual(buffer_attr.name, "BufferedWriter")
-            raw = next(buffer_attr.igetattr("raw"))
-            self.assertIsInstance(raw, astroid.Instance)
-            self.assertEqual(raw.name, "FileIO")
+            buffers = list(inferred.igetattr("buffer"))
+            self.assertEqual(
+                [buf.name for buf in buffers],
+                ["BufferedWriter", "BufferedReader"],
+            )
+            for buffer_attr in buffers:
+                self.assertIsInstance(buffer_attr, astroid.Instance)
+                raw = next(buffer_attr.igetattr("raw"))
+                self.assertIsInstance(raw, astroid.Instance)
+                self.assertEqual(raw.name, "FileIO")
+
+    def test_sys_streams_buffer_methods(self) -> None:
+        """Regression test for https://github.com/pylint-dev/pylint/issues/3728."""
+        with (
+            io.TextIOWrapper(io.BytesIO()) as fake_stdin,
+            io.TextIOWrapper(io.BytesIO()) as fake_stdout,
+            patch.object(sys, "stdin", fake_stdin),
+            patch.object(sys, "stdout", fake_stdout),
+        ):
+            MANAGER.astroid_cache.pop("sys", None)
+            try:
+                peek_node, write_node = astroid.extract_node("""
+                import sys
+                sys.stdin.buffer.peek  #@
+                sys.stdout.buffer.write  #@
+                """)
+                inferred_peek = peek_node.inferred()
+                self.assertEqual(len(inferred_peek), 1)
+                self.assertIsInstance(inferred_peek[0], astroid.BoundMethod)
+                self.assertEqual(inferred_peek[0].name, "peek")
+                self.assertEqual(inferred_peek[0].bound.name, "BufferedReader")
+
+                inferred_write = write_node.inferred()
+                self.assertTrue(inferred_write)
+                for method in inferred_write:
+                    self.assertIsInstance(method, astroid.BoundMethod)
+                    self.assertEqual(method.name, "write")
+                self.assertIn(
+                    "BufferedWriter",
+                    {method.bound.name for method in inferred_write},
+                )
+            finally:
+                MANAGER.astroid_cache.pop("sys", None)
 
 
 class TypeBrain(unittest.TestCase):
