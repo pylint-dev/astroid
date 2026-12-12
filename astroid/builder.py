@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, cast
 
 from astroid import bases, modutils, nodes, raw_building, rebuilder, util
 from astroid.const import PY312_PLUS, PY314_PLUS
+from astroid.context import _invalidate_cache
 from astroid.exceptions import AstroidBuildingError, AstroidSyntaxError, InferenceError
 
 if TYPE_CHECKING:
@@ -181,6 +182,9 @@ class AstroidBuilder(raw_building.InspectBuilder):
             module = self._manager.visit_transforms(module)
         # Handle delayed assattr nodes once the transforms ran, so that what is
         # inferred here already sees the inference tips and the added attributes.
+        if builder._delayed_assattr:
+            # What the transforms inferred did not see these attributes.
+            _invalidate_cache()
         for delayed in builder._delayed_assattr:
             self.delayed_assattr(delayed)
         return module
