@@ -3035,11 +3035,6 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         assert next(from_agen.infer()) is util.Uninferable
         assert next(from_unknown.infer()) is util.Uninferable
 
-    @pytest.mark.xfail(
-        reason="A coroutine bound to a name already infers as the awaited "
-        "value, which is then unwrapped through ``__await__`` a second time",
-        strict=True,
-    )
     def test_inferring_await_coroutine_variable_returning_awaitable(self) -> None:
         """``await`` on a stored coroutine must not unwrap its result again.
 
@@ -3063,11 +3058,6 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         assert isinstance(inferred, Instance)
         assert inferred.qname() == ".Awaitable"
 
-    @pytest.mark.xfail(
-        reason="An instance whose ``__await__`` cannot be found is yielded "
-        "unchanged even when its class has unknown bases",
-        strict=True,
-    )
     def test_inferring_await_instance_with_unknown_bases(self) -> None:
         """``await`` on an instance whose ``__await__`` may be inherited from
         an unknown base (e.g. a C-implemented ``asyncio.Future``) is not the
@@ -3083,6 +3073,143 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
             await Future() #@
         """)
         assert next(node.infer()) is util.Uninferable
+
+    def test_inferring_await_stored_coroutine(self) -> None:
+        """``await`` on a name follows its assignments, like the calls."""
+        code = """
+        class Awaitable:
+            def __await__(self):
+                yield
+                return "inner"
+
+        async def fetch_awaitable():
+            return Awaitable()
+
+        async def main(cond):
+            coro = fetch_awaitable()
+            alias = coro
+            from_alias = await alias
+            from_alias #@
+            if cond:
+                mixed = fetch_awaitable()
+            else:
+                mixed = Awaitable()
+            from_mixed = await mixed
+            from_mixed #@
+            chosen = fetch_awaitable() if cond else Awaitable()
+            from_chosen = await chosen
+            from_chosen #@
+            unpacked, _ = fetch_awaitable(), 1
+            from_unpacked = await unpacked
+            from_unpacked #@
+            for listed in [fetch_awaitable()]:
+                from_listed = await listed
+                from_listed #@
+            value = 42
+            from_value = await value
+            from_value #@
+            stored_class = Awaitable
+            from_class = await stored_class
+            from_class #@
+
+        async def outer():
+            async def inner():
+                await coro #@
+            coro = fetch_awaitable()
+            return inner
+
+        async def outer_class():
+            coro = fetch_awaitable()
+            class C:
+                async def method(self):
+                    await coro #@
+            return C
+        """
+        ast_nodes = extract_node(code)
+        (
+            from_alias,
+            from_mixed,
+            from_chosen,
+            from_unpacked,
+            from_listed,
+            from_value,
+            from_class,
+            from_inner,
+            from_method,
+        ) = ast_nodes
+        (alias_inferred,) = from_alias.infer()
+        assert isinstance(alias_inferred, Instance)
+        assert alias_inferred.qname() == ".Awaitable"
+        for node in (from_mixed, from_chosen):
+            inferred = list(node.infer())
+            assert any(
+                isinstance(result, Instance) and result.qname() == ".Awaitable"
+                for result in inferred
+            )
+            assert any(
+                isinstance(result, nodes.Const) and result.value == "inner"
+                for result in inferred
+            )
+        for node in (from_unpacked, from_listed, from_inner, from_method):
+            (inferred,) = node.infer()
+            assert isinstance(inferred, Instance)
+            assert inferred.qname() == ".Awaitable"
+        assert next(from_value.infer()).value == 42
+        assert next(from_class.infer()).name == "Awaitable"
+
+    def test_inferring_await_unknown_name(self) -> None:
+        """``await`` on names without a known assignment stays uninferable."""
+        code = """
+        from somewhere import imported
+
+        async def main():
+            await imported #@
+            annotated: int
+            await annotated #@
+            for listed in []:
+                await listed #@
+            broken = missing()
+            await broken #@
+            first = second
+            second = first
+            await first #@
+            await missing #@
+        """
+        ast_nodes = extract_node(code)
+        for node in ast_nodes[:-1]:
+            assert next(node.infer()) is util.Uninferable
+        self.assertRaises(InferenceError, next, ast_nodes[-1].infer())
+
+    def test_inferring_await_unknown_bases_variants(self) -> None:
+        """Unknown bases make ``await`` uninferable only without ``__await__``."""
+        code = """
+        from unknown_module import Base
+
+        class Mid(Base):
+            pass
+
+        class Grandchild(Mid):
+            pass
+
+        class Defined(Base):
+            def __await__(self):
+                yield
+                return "done"
+
+        async def main():
+            grandchild = await Grandchild()
+            grandchild #@
+            defined = await Defined()
+            defined #@
+            plain_object = await object()
+            plain_object #@
+        """
+        grandchild, defined, plain_object = extract_node(code)
+        assert next(grandchild.infer()) is util.Uninferable
+        assert next(defined.infer()).value == "done"
+        (inferred,) = plain_object.infer()
+        assert isinstance(inferred, Instance)
+        assert inferred.qname() == "builtins.object"
 
     def test_unary_op_leaks_stop_iteration(self) -> None:
         node = extract_node("+[] #@")
