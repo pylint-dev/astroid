@@ -4229,6 +4229,93 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         """)
         self.assertIsInstance(util.safe_infer(ast_node.targets[0]), Instance)
 
+    def test_subscript_dict_subclass_calls_dunder_missing(self) -> None:
+        """``dict.__getitem__`` delegates to ``__missing__`` for an absent key.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/145
+        """
+        ast_node = extract_node("""
+        class Cache(dict):
+            def __missing__(self, key):
+                return 42
+
+        Cache()[10]  #@
+        """)
+        inferred = next(ast_node.infer())
+        self.assertIsInstance(inferred, nodes.Const)
+        self.assertEqual(inferred.value, 42)
+
+    def test_subscript_dict_subclass_explicit_getitem_wins(self) -> None:
+        """An overriding ``__getitem__`` takes precedence over ``__missing__``."""
+        ast_node = extract_node("""
+        class Cache(dict):
+            def __missing__(self, key):
+                return 42
+
+            def __getitem__(self, key):
+                return "own"
+
+        Cache()[10]  #@
+        """)
+        inferred = next(ast_node.infer())
+        self.assertIsInstance(inferred, nodes.Const)
+        self.assertEqual(inferred.value, "own")
+
+    def test_subscript_dunder_missing_ignored_outside_dict(self) -> None:
+        """Only ``dict.__getitem__`` consults ``__missing__``."""
+        ast_node = extract_node("""
+        class NotADict:
+            def __missing__(self, key):
+                return 42
+
+        NotADict()[10]  #@
+        """)
+        with self.assertRaises(InferenceError):
+            next(ast_node.infer())
+
+    def test_subscript_dict_subclass_without_dunder_missing(self) -> None:
+        ast_node = extract_node("""
+        class Plain(dict):
+            pass
+
+        Plain()[10]  #@
+        """)
+        with self.assertRaises(InferenceError):
+            next(ast_node.infer())
+
+    def test_subscript_dunder_missing_not_a_method(self) -> None:
+        ast_node = extract_node("""
+        class NotCallable(dict):
+            __missing__ = 42
+
+        NotCallable()[10]  #@
+        """)
+        with self.assertRaises(InferenceError):
+            next(ast_node.infer())
+
+    def test_subscript_dunder_missing_uninferable_body(self) -> None:
+        """An uninferable ``__missing__`` body yields ``Uninferable``."""
+        ast_node = extract_node("""
+        class Broken(dict):
+            def __missing__(self, key):
+                return undefined_name
+
+        Broken()[10]  #@
+        """)
+        self.assertIs(next(ast_node.infer()), util.Uninferable)
+
+    def test_subscript_wrong_getitem_signature_outside_dict(self) -> None:
+        """A non-``dict`` class with a wrongly shaped ``__getitem__`` still fails."""
+        ast_node = extract_node("""
+        class Weird:
+            def __getitem__(self):
+                return 1
+
+        Weird()[0]  #@
+        """)
+        with self.assertRaises(InferenceError):
+            next(ast_node.infer())
+
     def test_classmethod_inferred_by_context(self) -> None:
         ast_node = extract_node("""
         class Super(object):
