@@ -2774,6 +2774,8 @@ class Await(NodeNG):
     def get_children(self):
         yield self.value
 
+    _infer = protocols.await_infer
+
 
 class ImportFrom(_base_nodes.ImportNode):
     """Class representing an :class:`ast.ImportFrom` node.
