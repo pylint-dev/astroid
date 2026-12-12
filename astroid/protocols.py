@@ -818,6 +818,99 @@ ExceptionGroup
     }
 
 
+def _unwrap_method(inferred):
+    """Return the function definition behind a (bound) method, if any."""
+    while hasattr(inferred, "_proxied"):
+        inferred = inferred._proxied
+    return inferred
+
+
+def _infer_generator_return(func, context):
+    """Infer the value a generator function returns when it is exhausted.
+
+    This is the value ``yield from`` and ``await`` (through ``__await__``)
+    evaluate to for a generator.
+    """
+    returns = list(func._get_return_nodes_skip_functions())
+    if not returns:
+        yield nodes.Const(None)
+        return
+    for return_node in returns:
+        if return_node.value is None:
+            yield nodes.Const(None)
+        else:
+            try:
+                yield from return_node.value.infer(context=context)
+            except InferenceError:
+                yield util.Uninferable
+
+
+def _infer_awaitable_instance(self, inferred, context):
+    """Infer the result of awaiting an instance.
+
+    Instances without ``__await__`` are yielded unchanged: calling an
+    ``async def`` function already infers as its return value, so a name
+    bound to such a call holds the awaited result rather than a coroutine.
+    """
+    try:
+        await_method = next(inferred.igetattr("__await__", context=context))
+    except (InferenceError, AttributeInferenceError, StopIteration):
+        yield inferred
+        return
+    if not isinstance(await_method, bases.BoundMethod):
+        yield util.Uninferable
+        return
+    for result in await_method.infer_call_result(self, context):
+        if isinstance(result, bases.Generator) and not isinstance(
+            result, bases.AsyncGenerator
+        ):
+            yield from _infer_generator_return(result.parent, context)
+        else:
+            # ``__await__`` must return an iterator; only a generator's
+            # return value (the ``StopIteration`` value) is known statically.
+            yield util.Uninferable
+
+
+@decorators.raise_if_nothing_inferred
+@decorators.path_wrapper
+def await_infer(self, context=None):
+    """Infer an ``await`` expression.
+
+    Calling an ``async def`` function infers as the value it returns, so
+    ``await`` on such a call yields that same value. Awaiting an instance
+    with ``__await__`` yields the return value of the iterator it returns.
+    """
+    if isinstance(self.value, nodes.Call):
+        # A direct call to an ``async def`` function already infers as its
+        # return value, even when that value is itself an awaitable
+        # instance, so it must not be unwrapped a second time. Infer the
+        # callee in a cloned context so the call itself can still be
+        # inferred below.
+        callees = list(self.value.func.infer(context=copy_context(context)))
+        if callees and all(
+            isinstance(_unwrap_method(callee), nodes.AsyncFunctionDef)
+            and not _unwrap_method(callee).is_generator()
+            for callee in callees
+        ):
+            yield from self.value.infer(context=context)
+            return {"node": self, "context": context}
+    for inferred in self.value.infer(context=context):
+        if isinstance(inferred, util.UninferableBase):
+            yield inferred
+        elif isinstance(inferred, bases.AsyncGenerator):
+            # An async generator is not awaitable.
+            yield util.Uninferable
+        elif isinstance(inferred, bases.Generator):
+            # A generator-based coroutine, e.g. decorated with
+            # ``types.coroutine``.
+            yield from _infer_generator_return(inferred.parent, context)
+        elif isinstance(inferred, bases.Instance):
+            yield from _infer_awaitable_instance(self, inferred, context)
+        else:
+            yield inferred
+    return {"node": self, "context": context}
+
+
 def _infer_context_manager(self, mgr, context):
     try:
         inferred = next(mgr.infer(context=context))
