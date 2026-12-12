@@ -2871,6 +2871,170 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         assert next(sync_in_async.infer()) is util.Uninferable
         assert next(async_in_sync.infer()) is util.Uninferable
 
+    def test_inferring_await_async_function(self) -> None:
+        """``await`` on a call to an ``async def`` function infers its return.
+
+        Calling an ``async def`` function already infers as the value it
+        returns, but the ``Await`` node itself had no inference function, so
+        the awaited value was uninferable.
+        """
+        code = """
+        class Awaitable:
+            def __await__(self):
+                yield
+                return "inner"
+
+        class Service:
+            async def fetch(self):
+                return "fetched"
+
+        async def fetch():
+            return 42
+
+        async def fetch_awaitable():
+            return Awaitable()
+
+        async def fetch_class():
+            return Service
+
+        async def main():
+            direct = await fetch()
+            direct #@
+            method = await Service().fetch()
+            method #@
+            coro = fetch()
+            from_coro = await coro
+            from_coro #@
+            # The awaited value is the awaitable instance itself; it must
+            # not be unwrapped through ``__await__`` a second time.
+            awaitable = await fetch_awaitable()
+            awaitable #@
+            cls_coro = fetch_class()
+            cls = await cls_coro
+            cls #@
+            (await fetch()) #@
+        """
+        direct, method, from_coro, awaitable, cls, parenthesised = extract_node(code)
+        (direct_inferred,) = direct.infer()
+        assert direct_inferred.value == 42
+        assert next(method.infer()).value == "fetched"
+        assert next(from_coro.infer()).value == 42
+        inferred = next(awaitable.infer())
+        assert isinstance(inferred, Instance)
+        assert inferred.qname() == ".Awaitable"
+        assert next(cls.infer()).name == "Service"
+        assert next(parenthesised.infer()).value == 42
+
+    def test_inferring_await_awaitable_instance(self) -> None:
+        """``await`` on an instance infers the return of its ``__await__``."""
+        code = """
+        import types
+
+        class Awaitable:
+            def __await__(self):
+                yield
+                return "done"
+
+        class NoReturn:
+            def __await__(self):
+                yield
+
+        class BareReturn:
+            def __await__(self):
+                yield
+                return
+
+        class UnknownReturn:
+            def __await__(self):
+                yield
+                return missing
+
+        class IteratorAwait:
+            def __await__(self):
+                return iter([])
+
+        class AsyncAwait:
+            async def __await__(self):
+                yield 1
+
+        class NotCallableAwait:
+            __await__ = 42
+
+        class BrokenAwait:
+            def __await__(self):
+                value = 1
+
+        class Plain:
+            pass
+
+        @types.coroutine
+        def gen_coro():
+            yield
+            return 42
+
+        async def agen():
+            yield 1
+
+        async def main(unknown):
+            done = await Awaitable()
+            done #@
+            no_return = await NoReturn()
+            no_return #@
+            bare_return = await BareReturn()
+            bare_return #@
+            unknown_return = await UnknownReturn()
+            unknown_return #@
+            iterator = await IteratorAwait()
+            iterator #@
+            async_await = await AsyncAwait()
+            async_await #@
+            not_callable = await NotCallableAwait()
+            not_callable #@
+            broken = await BrokenAwait()
+            broken #@
+            plain = await Plain()
+            plain #@
+            from_gen = await gen_coro()
+            from_gen #@
+            from_agen = await agen()
+            from_agen #@
+            from_unknown = await unknown
+            from_unknown #@
+        """
+        nodes = extract_node(code)
+        (
+            done,
+            no_return,
+            bare_return,
+            unknown_return,
+            iterator,
+            async_await,
+            not_callable,
+            broken,
+            plain,
+            from_gen,
+            from_agen,
+            from_unknown,
+        ) = nodes
+        (done_inferred,) = done.infer()
+        assert done_inferred.value == "done"
+        (no_return_inferred,) = no_return.infer()
+        assert no_return_inferred.value is None
+        assert next(bare_return.infer()).value is None
+        assert next(unknown_return.infer()) is util.Uninferable
+        assert next(iterator.infer()) is util.Uninferable
+        assert next(async_await.infer()) is util.Uninferable
+        (not_callable_inferred,) = not_callable.infer()
+        assert not_callable_inferred is util.Uninferable
+        (broken_inferred,) = broken.infer()
+        assert broken_inferred is util.Uninferable
+        (inferred,) = plain.infer()
+        assert isinstance(inferred, Instance)
+        assert inferred.qname() == ".Plain"
+        assert next(from_gen.infer()).value == 42
+        assert next(from_agen.infer()) is util.Uninferable
+        assert next(from_unknown.infer()) is util.Uninferable
+
     def test_unary_op_leaks_stop_iteration(self) -> None:
         node = extract_node("+[] #@")
         self.assertEqual(util.Uninferable, next(node.infer()))
