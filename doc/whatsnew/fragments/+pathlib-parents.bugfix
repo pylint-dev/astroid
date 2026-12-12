@@ -1,0 +1,2 @@
+On Python 3.13, indexing a user-defined tuple named ``parents`` no longer
+infers a ``pathlib.Path`` instead of the tuple element.
