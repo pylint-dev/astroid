@@ -845,17 +845,35 @@ def _infer_generator_return(func, context):
                 yield util.Uninferable
 
 
+def _has_unknown_bases(instance):
+    """Whether the instance's class may inherit from an unknown base.
+
+    Every class with fully known bases has ``builtins.object`` among its
+    ancestors; an unknown base breaks that chain, so ``__await__`` may be
+    inherited from a base that cannot be seen.
+    """
+    cls = instance._proxied
+    if cls.qname() == "builtins.object":
+        return False
+    return all(ancestor.qname() != "builtins.object" for ancestor in cls.ancestors())
+
+
 def _infer_awaitable_instance(self, inferred, context):
     """Infer the result of awaiting an instance.
 
     Instances without ``__await__`` are yielded unchanged: calling an
     ``async def`` function already infers as its return value, so a name
     bound to such a call holds the awaited result rather than a coroutine.
+    The exception is an instance whose ``__await__`` may be inherited from
+    an unknown base, where the result is uninferable.
     """
     try:
         await_method = next(inferred.igetattr("__await__", context=context))
     except (InferenceError, AttributeInferenceError, StopIteration):
-        yield inferred
+        if _has_unknown_bases(inferred):
+            yield util.Uninferable
+        else:
+            yield inferred
         return
     if not isinstance(await_method, bases.BoundMethod):
         yield util.Uninferable
@@ -871,30 +889,69 @@ def _infer_awaitable_instance(self, inferred, context):
             yield util.Uninferable
 
 
-@decorators.raise_if_nothing_inferred
-@decorators.path_wrapper
-def await_infer(self, context=None):
-    """Infer an ``await`` expression.
+def _is_async_call(node, context):
+    """Whether the node is a call to an ``async def`` function.
 
-    Calling an ``async def`` function infers as the value it returns, so
-    ``await`` on such a call yields that same value. Awaiting an instance
-    with ``__await__`` yields the return value of the iterator it returns.
+    Such a call already infers as the value the function returns, even
+    when that value is itself an awaitable instance, so awaiting it must
+    not unwrap the value through ``__await__`` a second time. The callee
+    is inferred in a cloned context so the call itself can still be
+    inferred afterwards.
     """
-    if isinstance(self.value, nodes.Call):
-        # A direct call to an ``async def`` function already infers as its
-        # return value, even when that value is itself an awaitable
-        # instance, so it must not be unwrapped a second time. Infer the
-        # callee in a cloned context so the call itself can still be
-        # inferred below.
-        callees = list(self.value.func.infer(context=copy_context(context)))
-        if callees and all(
-            isinstance(_unwrap_method(callee), nodes.AsyncFunctionDef)
-            and not _unwrap_method(callee).is_generator()
-            for callee in callees
-        ):
-            yield from self.value.infer(context=context)
-            return {"node": self, "context": context}
-    for inferred in self.value.infer(context=context):
+    if not isinstance(node, nodes.Call):
+        return False
+    callees = list(node.func.infer(context=copy_context(context)))
+    return bool(callees) and all(
+        isinstance(_unwrap_method(callee), nodes.AsyncFunctionDef)
+        and not _unwrap_method(callee).is_generator()
+        for callee in callees
+    )
+
+
+def _name_assigned_values(name_node, context):
+    """Return the values assigned to a name, or None if not statically known."""
+    _, assignments = name_node.lookup(name_node.name)
+    values = []
+    for assignment in assignments:
+        assigned_stmts = getattr(assignment, "assigned_stmts", None)
+        if assigned_stmts is None:
+            return None
+        try:
+            values.extend(assigned_stmts(context=context))
+        except InferenceError:
+            return None
+    if not values or any(not isinstance(value, nodes.NodeNG) for value in values):
+        return None
+    return values
+
+
+def _infer_awaited_value(self, value, context, seen_names):
+    """Infer the result of awaiting the given value node.
+
+    A name is awaited through each of its assigned values, so a coroutine
+    stored in a variable is treated like the call that produced it rather
+    than being unwrapped through ``__await__`` a second time.
+    """
+    if isinstance(value, nodes.Name) and id(value) not in seen_names:
+        assigned_values = _name_assigned_values(value, context)
+        if assigned_values is not None:
+            seen_names = seen_names | {id(value)}
+            for assigned_value in assigned_values:
+                try:
+                    yield from _infer_awaited_value(
+                        self, assigned_value, context, seen_names
+                    )
+                except InferenceError:
+                    yield util.Uninferable
+            return
+    if isinstance(value, nodes.IfExp):
+        yield from _infer_awaited_value(self, value.body, context, seen_names)
+        yield from _infer_awaited_value(self, value.orelse, context, seen_names)
+        return
+    if _is_async_call(value, context):
+        yield from value.infer(context=context)
+        return
+    for inferred in value.infer(context=context):
         if isinstance(inferred, util.UninferableBase):
             yield inferred
         elif isinstance(inferred, bases.AsyncGenerator):
@@ -908,6 +965,19 @@ def await_infer(self, context=None):
             yield from _infer_awaitable_instance(self, inferred, context)
         else:
             yield inferred
+
+
+@decorators.raise_if_nothing_inferred
+@decorators.path_wrapper
+def await_infer(self, context=None):
+    """Infer an ``await`` expression.
+
+    Calling an ``async def`` function infers as the value it returns, so
+    ``await`` on such a call, or on a name bound to one, yields that same
+    value. Awaiting an instance with ``__await__`` yields the return
+    value of the iterator it returns.
+    """
+    yield from _infer_awaited_value(self, self.value, context, frozenset())
     return {"node": self, "context": context}
 
 
