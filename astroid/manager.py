@@ -351,8 +351,9 @@ class AstroidManager:
                 error = AstroidImportError(
                     "Failed to import module {modname} with error:\n{error}.",
                     modname=modname,
-                    # we remove the traceback here to save on memory usage (since these exceptions are cached)
-                    error=e.with_traceback(None),
+                    # A copy, as the cached exception keeps it: clearing the
+                    # traceback of ``e`` itself does not last on PyPy.
+                    error=copy.copy(e).with_traceback(None),
                 )
                 self._mod_file_cache[cache_key] = error
                 raise _uncached(error) from None
