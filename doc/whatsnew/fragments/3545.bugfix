@@ -1,4 +1,5 @@
 Recognize generator functions when a ``yield`` or ``yield from`` expression
 is nested in a call, such as ``buf += str((yield))``.
 
+Refs #3545
 Closes pylint-dev/pylint#9480
