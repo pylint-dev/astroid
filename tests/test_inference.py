@@ -2469,6 +2469,22 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         for node, final_value in zip(ast, final_values):
             assert node.targets[0].inferred()[0].as_string() == final_value
 
+    def test_dict_call_repeated_key(self) -> None:
+        """A key given again in a ``dict()`` call replaces the earlier value.
+
+        Regression test for https://github.com/pylint-dev/pylint/issues/4861
+        """
+        code = """
+        dict({'a': 1, 'b': 2}, b=3) #@
+        dict([('a', 1), ('a', 2)]) #@
+        dict({'a': 1, 'a': 2}) #@
+        dict([('a', 1)], a=2) #@
+        """
+        ast = extract_node(code)
+        self.assertInferDict(ast[0], {"a": 1, "b": 3})
+        for node in ast[1:]:
+            self.assertInferDict(node, {"a": 2})
+
     def test_dict_invalid_args(self) -> None:
         invalid_values = ["dict(*1)", "dict(**lala)", "dict(**[])"]
         for invalid in invalid_values:
