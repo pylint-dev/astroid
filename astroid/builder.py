@@ -176,13 +176,13 @@ class AstroidBuilder(raw_building.InspectBuilder):
                 for symbol, _ in from_node.names:
                     module.future_imports.add(symbol)
             self.add_from_names_to_locals(from_node, global_names)
-        # handle delayed assattr nodes
-        for delayed in builder._delayed_assattr:
-            self.delayed_assattr(delayed)
-
         # Visit the transforms
         if self._apply_transforms:
             module = self._manager.visit_transforms(module)
+        # Handle delayed assattr nodes once the transforms ran, so that what is
+        # inferred here already sees the inference tips and the added attributes.
+        for delayed in builder._delayed_assattr:
+            self.delayed_assattr(delayed)
         return module
 
     def _data_build(
