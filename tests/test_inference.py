@@ -2469,6 +2469,36 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         for node, final_value in zip(ast, final_values):
             assert node.targets[0].inferred()[0].as_string() == final_value
 
+    def test_dict_inference_unpack_infers_plain_items(self) -> None:
+        """Plain items next to a DictUnpack are inferred when possible.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/1649
+        """
+        code = """
+        class B:
+            ...
+
+        b = {B(): 1}
+        unpacked = {**b, B(): 1} #@
+        """
+        node = extract_node(code)
+        inferred = node.targets[0].inferred()[0]
+        assert isinstance(inferred, nodes.Dict)
+        keys = [key for key, _ in inferred.items]
+        assert all(isinstance(key, Instance) for key in keys)
+
+    def test_dict_inference_uninferable_item_with_unpack(self) -> None:
+        """An uninferable plain item does not make the whole dict fail.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/1649
+        """
+        node = extract_node("b = {}\nd = {**b, B(): unknown} #@\n")
+        inferred = node.targets[0].inferred()[0]
+        assert isinstance(inferred, nodes.Dict)
+        [(key, value)] = inferred.items
+        assert isinstance(key, nodes.Call)
+        assert isinstance(value, nodes.Name)
+
     def test_dict_invalid_args(self) -> None:
         invalid_values = ["dict(*1)", "dict(**lala)", "dict(**[])"]
         for invalid in invalid_values:
