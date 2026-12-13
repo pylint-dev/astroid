@@ -113,6 +113,11 @@ def _normalize_path(path: str) -> str:
     return os.path.normcase(os.path.realpath(path))
 
 
+def _normalize_path_no_symlinks(path: str) -> str:
+    """Convert to an absolute, case-normalized path without resolving symlinks."""
+    return os.path.normcase(os.path.abspath(path))
+
+
 def _path_from_filename(filename: str, is_jython: bool = IS_JYTHON) -> str:
     if not is_jython:
         return filename
@@ -543,22 +548,34 @@ def is_stdlib_module(modname: str) -> bool:
     return modname.split(".")[0] in stdlib_module_names
 
 
+def _is_path_in_dirs(
+    resolved_path: str, unresolved_path: str, directories: Iterable[str]
+) -> bool:
+    """Return whether either form of the path is inside one of the directories.
+
+    A standard library directory can itself be a symlink, and a file below it
+    can resolve to a different tree, so the resolved and unresolved paths may
+    not share a prefix. Check both forms.
+    """
+    for directory in directories:
+        if resolved_path.startswith(_cache_normalize_path(directory) + os.sep):
+            return True
+        if unresolved_path.startswith(_normalize_path_no_symlinks(directory) + os.sep):
+            return True
+    return False
+
+
 def is_stdlib_path(filename: str) -> bool:
     """Return: True if the file is located in the standard library.
 
     site-packages sits below one of the standard library directories in a
     virtualenv, so external locations are rejected first.
     """
-    filename = _normalize_path(filename)
-    if any(
-        filename.startswith(_cache_normalize_path(entry) + os.sep)
-        for entry in EXT_LIB_DIRS
-    ):
+    resolved_path = _normalize_path(filename)
+    unresolved_path = _normalize_path_no_symlinks(filename)
+    if _is_path_in_dirs(resolved_path, unresolved_path, EXT_LIB_DIRS):
         return False
-    return any(
-        filename.startswith(_cache_normalize_path(entry) + os.sep)
-        for entry in STD_LIB_DIRS
-    )
+    return _is_path_in_dirs(resolved_path, unresolved_path, STD_LIB_DIRS)
 
 
 def module_in_path(modname: str, path: str | Iterable[str]) -> bool:
