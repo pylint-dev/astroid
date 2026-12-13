@@ -17,6 +17,7 @@ from astroid.brain.brain_numpy_utils import (
     numpy_supports_type_hints,
     numpy_version_2_or_later,
 )
+from astroid.manager import AstroidManager
 
 
 @unittest.skipUnless(HAS_NUMPY, "This test requires the numpy library.")
@@ -188,3 +189,55 @@ class NumpyBrainNdarrayTest(unittest.TestCase):
         cls_node = node.inferred()[0]
         self.assertIsInstance(cls_node, nodes.ClassDef)
         self.assertEqual(cls_node.name, "ndarray")
+
+
+def test_ndarray_class_is_built_once() -> None:
+    """Each inference of ndarray gives the same class until the cache is cleared."""
+    apple, banana = builder.extract_node("""
+    import numpy
+    numpy.ndarray  #@
+    numpy.ndarray  #@
+    """)
+    ndarray = apple.inferred()[0]
+    assert isinstance(ndarray, nodes.ClassDef)
+    assert banana.inferred()[0] is ndarray
+
+    AstroidManager().clear_cache()
+    cherry = builder.extract_node("""
+    import numpy
+    numpy.ndarray  #@
+    """)
+    assert cherry.inferred()[0] is not ndarray
+
+
+def test_analysed_code_does_not_change_the_ndarray_class() -> None:
+    """Attributes that the analysed code assigns stay out of the shared class.
+
+    numpy.ma assigns ``m.shape = (1, )`` to an ndarray it gets from another
+    module. Every later ``array.shape`` would then infer to that tuple too.
+    """
+    builder.parse(
+        """
+    import numpy
+    Basket = numpy.ndarray
+    def make_apple():
+        return numpy.ndarray((1, 2))
+    """,
+        module_name="fruit_basket",
+    )
+    builder.parse("""
+    import fruit_basket
+    apple = fruit_basket.make_apple()
+    apple.shape = (1, )
+    apple.color = "red"
+    fruit_basket.Basket.flavor = "sweet"
+    """)
+    banana = builder.extract_node("""
+    import numpy
+    banana = numpy.ndarray((2, 2))
+    banana.shape  #@
+    """)
+    assert [value.pytype() for value in banana.inferred()] == [".ndarray"]
+    ndarray = builder.extract_node("import numpy\nnumpy.ndarray").inferred()[0]
+    assert "color" not in ndarray.instance_attrs
+    assert "flavor" not in ndarray.locals

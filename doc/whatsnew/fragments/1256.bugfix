@@ -1,0 +1,7 @@
+The target of ``async with`` is now inferred from ``__aenter__`` instead of
+``__enter__``, so ``contextlib.AsyncExitStack()`` and other async context
+managers infer correctly. Generators decorated with
+``contextlib.asynccontextmanager`` are now inferred in ``async with``, and
+``contextlib.contextmanager`` ones are no longer inferred there.
+
+Closes #1256

@@ -60,7 +60,7 @@ def is_decorated_with_dataclass(
     )
 
 
-def dataclass_transform(node: nodes.ClassDef) -> nodes.ClassDef | None:
+def dataclass_transform(node: nodes.ClassDef) -> nodes.ClassDef:
     """Rewrite a dataclass to be easily understood by pylint."""
     node.is_dataclass = True
 
@@ -76,7 +76,7 @@ def dataclass_transform(node: nodes.ClassDef) -> nodes.ClassDef | None:
         node.instance_attrs[name] = [rhs_node]
 
     if not _check_generate_dataclass_init(node):
-        return None
+        return node
 
     kw_only_decorated = False
     if node.decorators.nodes:
@@ -278,7 +278,7 @@ def _generate_dataclass_init(
     for assign in assigns:
         name, annotation, value = assign.target.name, assign.annotation, assign.value
 
-        # Check whether this assign is overriden by a property assignment
+        # Check whether this assign is overridden by a property assignment
         property_node: nodes.FunctionDef | None = None
         for additional_assign in node.locals[name]:
             if not isinstance(additional_assign, nodes.FunctionDef):
@@ -347,7 +347,7 @@ def _generate_dataclass_init(
             except (InferenceError, StopIteration):
                 pass
         else:
-            # Even with `init=False` the default value still can be propogated to
+            # Even with `init=False` the default value still can be propagated to
             # later assignments. Creating weird signatures like:
             # (self, a: str = 1) -> None
             previous_default = _get_previous_field_default(node, name)

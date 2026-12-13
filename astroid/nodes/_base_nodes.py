@@ -9,7 +9,6 @@ Previously these were called Mixin nodes.
 
 from __future__ import annotations
 
-import itertools
 from collections.abc import Callable, Generator, Iterator
 from functools import cached_property, lru_cache, partial
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -157,14 +156,12 @@ class ImportNode(FilterStmtsBaseNode, NoChildrenNode, Statement):
         # to make sure we use the import system to get the correct module.
         if (
             modname
-            # pylint: disable-next=no-member # pylint doesn't recognize type of mymodule
             and mymodule.relative_to_absolute_name(modname, level) == mymodule.name
         ):
             use_cache = False
         else:
             use_cache = True
 
-        # pylint: disable-next=no-member # pylint doesn't recognize type of mymodule
         return mymodule.import_module(
             modname,
             level=level,
@@ -200,8 +197,10 @@ class MultiLineBlockNode(NodeNG):
 
     _multi_line_block_fields: ClassVar[tuple[str, ...]] = ()
 
-    @cached_property
-    def _multi_line_blocks(self):
+    @property
+    def _multi_line_blocks(self) -> tuple[list[NodeNG], ...]:
+        # Not cached: caching would give every block node a ``__dict__`` of its
+        # own, which costs far more than looking up these few fields again.
         return tuple(getattr(self, field) for field in self._multi_line_block_fields)
 
     def _get_return_nodes_skip_functions(self):
@@ -225,14 +224,10 @@ class MultiLineBlockNode(NodeNG):
                     continue
                 yield from child_node._get_yield_nodes_skip_lambdas()
 
-    @cached_property
-    def _assign_nodes_in_scope(self) -> list[nodes.Assign]:
-        children_assign_nodes = (
-            child_node._assign_nodes_in_scope
-            for block in self._multi_line_blocks
-            for child_node in block
-        )
-        return list(itertools.chain.from_iterable(children_assign_nodes))
+    def _get_assign_nodes(self) -> Iterator[nodes.Assign]:
+        for block in self._multi_line_blocks:
+            for child_node in block:
+                yield from child_node._get_assign_nodes()
 
 
 class MultiLineWithElseBlockNode(MultiLineBlockNode):

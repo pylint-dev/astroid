@@ -8,6 +8,7 @@ import contextlib
 import unittest
 from collections.abc import Callable, Iterator
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -150,6 +151,51 @@ class ProtocolTests(unittest.TestCase):
         assigned = next(starred.assigned_stmts())
         assert isinstance(assigned, nodes.List)
         assert assigned.as_string() == "[2, 3]"
+
+    def test_assigned_stmts_starred_for_opaque_inner_element(self) -> None:
+        """Regression test for https://github.com/pylint-dev/astroid/issues/3378.
+
+        The lookup loop used to break out leaving a single intermediate node
+        in the inferred List's ``elts``, crashing consumers with ``TypeError``.
+        """
+        for code in (
+            # the inner element has no itered(): Call, Name
+            """
+            for a, (b, *c) in [[1, object()]]: #@
+                pass
+            """,
+            """
+            x = 5
+            for a, (b, *c) in [[1, x]]: #@
+                pass
+            """,
+            # an intermediate index lookup raises IndexError
+            """
+            for (a, (b, *c)), in [[[1]]]: #@
+                pass
+            """,
+            # the first lookup already fails
+            """
+            x = 5
+            for a, (b, *c) in [x]: #@
+                pass
+            """,
+            """
+            for a, *c in [object()]: #@
+                pass
+            """,
+        ):
+            assign_stmts = extract_node(code)
+            starred = next(assign_stmts.nodes_of_class(nodes.Starred))
+            self.assertIs(next(starred.assigned_stmts()), Uninferable)
+
+    def test_inference_starred_for_opaque_inner_element(self) -> None:
+        """Inferring the starred name itself must not raise ``TypeError``."""
+        name_node = extract_node("""
+        for a, (b, *c) in [[1, object()]]:
+            c #@
+        """)
+        self.assertEqual(name_node.inferred(), [Uninferable])
 
     def _get_starred_stmts(self, code: str) -> list | UninferableBase:
         assign_stmt = extract_node(f"{code} #@")
@@ -413,9 +459,17 @@ class ProtocolTests(unittest.TestCase):
 
     @staticmethod
     def test_uninferable_list_concatenation() -> None:
-        """The concatenated list would be prohibitively expensive to build."""
-        parsed = extract_node("([1] * 50000001) + ([1] * 50000001)")
-        assert parsed.inferred() == [Uninferable]
+        """The concatenated list would be prohibitively expensive to build.
+
+        Lower the cap so the operands stay small: with the real one, they
+        hold 50 million elements each and inference walks them all several
+        times, which takes minutes under coverage on PyPy.
+        """
+        with mock.patch.object(protocols, "_MAX_INFERRED_SIZE", 10):
+            at_cap = extract_node("([1] * 5) + ([1] * 5)").inferred()
+            above_cap = extract_node("([1] * 5) + ([1] * 6)").inferred()
+        assert [len(node.elts) for node in at_cap] == [10]
+        assert above_cap == [Uninferable]
 
     @staticmethod
     def test_uninferable_oversized_percent_formatting() -> None:

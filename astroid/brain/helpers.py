@@ -60,6 +60,7 @@ def register_all_brains(manager: AstroidManager) -> None:
         brain_numpy_core_numeric,
         brain_numpy_core_numerictypes,
         brain_numpy_core_umath,
+        brain_numpy_dtypes,
         brain_numpy_ma,
         brain_numpy_ndarray,
         brain_numpy_random_mtrand,
@@ -77,6 +78,7 @@ def register_all_brains(manager: AstroidManager) -> None:
         brain_sqlalchemy,
         brain_ssl,
         brain_statistics,
+        brain_string,
         brain_subprocess,
         brain_threading,
         brain_type,
@@ -113,6 +115,7 @@ def register_all_brains(manager: AstroidManager) -> None:
     brain_numpy_core_numerictypes.register(manager)
     brain_numpy_core_umath.register(manager)
     brain_numpy_random_mtrand.register(manager)
+    brain_numpy_dtypes.register(manager)
     brain_numpy_ma.register(manager)
     brain_numpy_ndarray.register(manager)
     brain_numpy_core_numeric.register(manager)
@@ -130,6 +133,7 @@ def register_all_brains(manager: AstroidManager) -> None:
     brain_sqlalchemy.register(manager)
     brain_ssl.register(manager)
     brain_statistics.register(manager)
+    brain_string.register(manager)
     brain_subprocess.register(manager)
     brain_threading.register(manager)
     brain_type.register(manager)

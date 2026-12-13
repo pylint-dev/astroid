@@ -40,6 +40,7 @@ def numpy_core_numerictypes_transform() -> nodes.Module:
             self.size = None
             self.strides = None
 
+        def __getitem__(self, key): return uninferable
         def all(self): return uninferable
         def any(self): return uninferable
         def argmax(self): return uninferable

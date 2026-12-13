@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     _TupleListNodeT = TypeVar("_TupleListNodeT", nodes.Tuple, nodes.List)
 
 _CONTEXTLIB_MGR = "contextlib.contextmanager"
+_CONTEXTLIB_ASYNC_MGR = "contextlib.asynccontextmanager"
 
 _UNARY_OPERATORS: dict[str, Callable[[Any], Any]] = {
     "+": operator_mod.pos,
@@ -99,8 +100,15 @@ for _KEY, _IMPL in list(BIN_OP_IMPL.items()):
     BIN_OP_IMPL[_KEY + "="] = _IMPL
 
 
+# Size above which inference does not build a str, bytes, int, list or tuple
+# (from *, +, << or %), and yields Uninferable instead. Tests lower it to
+# exercise the guards with small values, so it is read when inferring.
+# _old_style_format_too_large assumes it is below 1e9.
+_MAX_INFERRED_SIZE = 1e8
+
+
 def _old_style_format_too_large(template: str | bytes, values: object) -> bool:
-    """Whether ``template % values`` would exceed the 1e8 size cap.
+    """Whether ``template % values`` would exceed ``_MAX_INFERRED_SIZE``.
 
     Walks the conversion specifiers the way CPython parses them, resolving
     ``*`` width/precision fields from the positional arguments.
@@ -142,7 +150,7 @@ def _old_style_format_too_large(template: str | bytes, values: object) -> bool:
                     star = args[index]
                     index += 1
                     # A negative width means left-justify with that magnitude.
-                    if isinstance(star, int) and abs(star) > 1e8:
+                    if isinstance(star, int) and abs(star) > _MAX_INFERRED_SIZE:
                         return True
             else:
                 start = i
@@ -150,7 +158,7 @@ def _old_style_format_too_large(template: str | bytes, values: object) -> bool:
                     i += 1
                 digits = template[start:i]
                 # len > 9 already exceeds the cap and avoids int() choking.
-                if digits and (len(digits) > 9 or int(digits) > 1e8):
+                if digits and (len(digits) > 9 or int(digits) > _MAX_INFERRED_SIZE):
                     return True
         while i < end and template[i] in "hlL":
             i += 1
@@ -190,7 +198,7 @@ def const_infer_binary_op(
             if (
                 isinstance(sequence, (str, bytes))
                 and isinstance(count, int)
-                and len(sequence) * count > 1e8
+                and len(sequence) * count > _MAX_INFERRED_SIZE
             ):
                 yield util.Uninferable
                 return
@@ -200,7 +208,7 @@ def const_infer_binary_op(
             operator == "<<"
             and isinstance(self.value, int)
             and isinstance(other.value, int)
-            and other.value > 1e8
+            and other.value > _MAX_INFERRED_SIZE
         ):
             yield util.Uninferable
             return
@@ -209,7 +217,7 @@ def const_infer_binary_op(
             operator == "+"
             and isinstance(self.value, (str, bytes))
             and isinstance(other.value, type(self.value))
-            and len(self.value) + len(other.value) > 1e8
+            and len(self.value) + len(other.value) > _MAX_INFERRED_SIZE
         ):
             yield util.Uninferable
             return
@@ -250,7 +258,7 @@ def _multiply_seq_by_int(
     if not (value > 0 and self.elts):
         node.elts = []
         return node
-    if len(self.elts) * value > 1e8:
+    if len(self.elts) * value > _MAX_INFERRED_SIZE:
         node.elts = [util.Uninferable]
         return node
     filtered_elts = (
@@ -300,7 +308,7 @@ def tl_infer_binary_op(
         isinstance(other, (nodes.List, nodes.Tuple)) and operator == "+="
     ):
         # Don't build (and infer every element of) an overly large sequence.
-        if len(self.elts) + len(other.elts) > 1e8:
+        if len(self.elts) + len(other.elts) > _MAX_INFERRED_SIZE:
             yield util.Uninferable
             return
         node = self.__class__(parent=opnode)
@@ -564,7 +572,7 @@ def arguments_assigned_stmts(
 
 @decorators.raise_if_nothing_inferred
 def assign_assigned_stmts(
-    self: nodes.AugAssign | nodes.Assign | nodes.AnnAssign | nodes.TypeAlias,
+    self: nodes.AugAssign | nodes.Assign | nodes.AnnAssign,
     node: node_classes.AssignedStmtsPossibleNode = None,
     context: InferenceContext | None = None,
     assign_path: list[int] | None = None,
@@ -584,6 +592,30 @@ def assign_assigned_stmts(
         self.value.infer(context), assign_path, context
     )
 
+    return {
+        "node": self,
+        "unknown": node,
+        "assign_path": assign_path,
+        "context": context,
+    }
+
+
+@decorators.raise_if_nothing_inferred
+def type_alias_assigned_stmts(
+    self: nodes.TypeAlias,
+    node: node_classes.AssignedStmtsPossibleNode = None,
+    context: InferenceContext | None = None,
+    assign_path: list[int] | None = None,
+) -> Any:
+    """The name of a ``type`` statement is bound to a ``typing.TypeAliasType``,
+    not to the aliased value.
+    """
+    # pylint: disable-next=stop-iteration-return
+    alias_type = next(node_classes.unpack_infer(extract_node("""
+from typing import TypeAliasType
+TypeAliasType
+""")))
+    yield alias_type.instantiate_class()
     return {
         "node": self,
         "unknown": node,
@@ -791,8 +823,11 @@ def _infer_context_manager(self, mgr, context):
         inferred = next(mgr.infer(context=context))
     except StopIteration as e:
         raise InferenceError(node=mgr) from e
+    is_async = isinstance(self, nodes.AsyncWith)
     if isinstance(inferred, bases.Generator):
-        # Check if it is decorated with contextlib.contextmanager.
+        # Check if it is decorated with contextlib.contextmanager, or with
+        # contextlib.asynccontextmanager for ``async with``.
+        expected_decorator = _CONTEXTLIB_ASYNC_MGR if is_async else _CONTEXTLIB_MGR
         func = inferred.parent
         if not func.decorators:
             raise InferenceError(
@@ -802,7 +837,7 @@ def _infer_context_manager(self, mgr, context):
         for decorator_node in func.decorators.nodes:
             decorator = next(decorator_node.infer(context=context), None)
             if isinstance(decorator, nodes.FunctionDef):
-                if decorator.qname() == _CONTEXTLIB_MGR:
+                if decorator.qname() == expected_decorator:
                     break
         else:
             # It doesn't interest us.
@@ -822,8 +857,9 @@ def _infer_context_manager(self, mgr, context):
             yield from first_yield.value.infer(context=inferred._call_context)
 
     elif isinstance(inferred, bases.Instance):
+        enter_name = "__aenter__" if is_async else "__enter__"
         try:
-            enter = next(inferred.igetattr("__enter__", context=context))
+            enter = next(inferred.igetattr(enter_name, context=context))
         except (InferenceError, AttributeInferenceError, StopIteration) as exc:
             raise InferenceError(node=inferred) from exc
         if not isinstance(enter, bases.BoundMethod):
@@ -1120,13 +1156,22 @@ def starred_assigned_stmts(  # noqa: C901
                 else:
                     found_element = element
 
+            # Only a lookup chain applied to completion ends with the slice
+            # lookup, which extracts a list. Breaking out of the loop early
+            # leaves the last intermediate element instead (or nothing, when
+            # the first lookup fails), which says nothing about the starred
+            # values.
+            if not isinstance(found_element, list):
+                yield util.Uninferable
+                return
+
             unpacked = nodes.List(
                 ctx=Context.Store,
                 parent=self,
                 lineno=self.lineno,
                 col_offset=self.col_offset,
             )
-            unpacked.postinit(elts=found_element or [])
+            unpacked.postinit(elts=found_element)
             yield unpacked
             return
 

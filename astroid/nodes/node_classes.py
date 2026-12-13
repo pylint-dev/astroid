@@ -1213,7 +1213,7 @@ class Assign(_base_nodes.AssignTypeNode, _base_nodes.Statement):
     """Class representing an :class:`ast.Assign` node.
 
     An :class:`Assign` is a statement where something is explicitly
-    asssigned to.
+    assigned to.
 
     >>> import astroid
     >>> node = astroid.extract_node('variable = range(10)')
@@ -1253,9 +1253,9 @@ class Assign(_base_nodes.AssignTypeNode, _base_nodes.Statement):
 
         yield self.value
 
-    @cached_property
-    def _assign_nodes_in_scope(self) -> list[nodes.Assign]:
-        return [self, *self.value._assign_nodes_in_scope]
+    def _get_assign_nodes(self) -> Iterator[nodes.Assign]:
+        yield self
+        yield from self.value._get_assign_nodes()
 
     def _get_yield_nodes_skip_functions(self):
         yield from self.value._get_yield_nodes_skip_functions()
@@ -1910,7 +1910,7 @@ class Compare(NodeNG):
         lhs = list(left_node.infer(context=context))
         # should we break early if first element is uninferable?
         for op, right_node in ops:
-            # eagerly evaluate rhs so that values can be re-used as lhs
+            # eagerly evaluate rhs so that values can be reused as lhs
             rhs = list(right_node.infer(context=context))
             try:
                 retval = self._do_compare(lhs, op, rhs)
@@ -2981,7 +2981,6 @@ class Global(_base_nodes.NoChildrenNode, _base_nodes.Statement):
         if context is None or context.lookupname is None:
             raise InferenceError(node=self, context=context)
         try:
-            # pylint: disable-next=no-member
             return _infer_stmts(self.root().getattr(context.lookupname), context)
         except AttributeInferenceError as error:
             raise InferenceError(
@@ -3534,7 +3533,7 @@ class Slice(NodeNG):
     >>> node
     <Subscript l.1 at 0x...>
     >>> node.slice
-    <Slice l.1 at 0x...>
+    <Slice.slice l.1 at 0x...>
     """
 
     _astroid_fields = ("lower", "upper", "step")
@@ -3584,6 +3583,16 @@ class Slice(NodeNG):
         :returns: The qualified name of the type.
         """
         return "builtins.slice"
+
+    @property
+    def name(self) -> Literal["slice"]:
+        """The name of the type that this node represents.
+
+        Inferred builtin values such as ``Const`` or ``List`` expose the name
+        of their type through ``Instance``; a ``Slice`` is not an ``Instance``,
+        so it gives the name of ``builtins.slice`` explicitly.
+        """
+        return "slice"
 
     def display_type(self) -> Literal["Slice"]:
         """A human readable type of this node.
@@ -3734,7 +3743,9 @@ class Subscript(NodeNG):
         to the value's `getitem` method, which should
         handle each supported index type accordingly.
         """
-        from astroid import helpers  # pylint: disable=import-outside-toplevel
+        # pylint: disable-next=import-outside-toplevel
+        from astroid import helpers
+        from astroid.nodes import ClassDef  # pylint: disable=import-outside-toplevel
 
         found_one = False
         for value in self.value.infer(context):
@@ -3754,6 +3765,10 @@ class Subscript(NodeNG):
                     instance_as_index = helpers.class_instance_as_index(index)
                     if instance_as_index:
                         index_value = instance_as_index
+                    elif isinstance(value, ClassDef):
+                        # Subscripting a class, e.g. ``Container[Alias]``,
+                        # takes the index as a type argument, not as an integer.
+                        index_value = index
                 else:
                     index_value = index
 
@@ -4140,7 +4155,7 @@ class TypeAlias(_base_nodes.AssignTypeNode, _base_nodes.Statement):
             ],
             Generator[NodeNG],
         ]
-    ] = protocols.assign_assigned_stmts
+    ] = protocols.type_alias_assigned_stmts
 
 
 class TypeVar(_base_nodes.AssignTypeNode):
@@ -4616,6 +4631,14 @@ class DictUnpack(_base_nodes.NoChildrenNode):
     """Represents the unpacking of dicts into dicts using :pep:`448`."""
 
 
+# Functions for the ``conversion`` codes of ``FormattedValue``: ``!s``, ``!r``, ``!a``.
+_FORMAT_CONVERSIONS: dict[int, Callable[[object], str]] = {
+    ord("s"): str,
+    ord("r"): repr,
+    ord("a"): ascii,
+}
+
+
 class FormattedValue(NodeNG):
     """Class representing an :class:`ast.FormattedValue` node.
 
@@ -4729,7 +4752,11 @@ class FormattedValue(NodeNG):
                     uninferable_already_generated = True
                     continue
                 try:
-                    formatted = format(value_to_format, format_spec.value)
+                    convert = _FORMAT_CONVERSIONS.get(self.conversion)
+                    if convert is not None and isinstance(value, Const):
+                        formatted = format(convert(value.value), format_spec.value)
+                    else:
+                        formatted = format(value_to_format, format_spec.value)
                     yield Const(
                         formatted,
                         lineno=self.lineno,
@@ -5004,6 +5031,9 @@ class Unknown(_base_nodes.AssignTypeNode):
         )
 
     def qname(self) -> Literal["Unknown"]:
+        return "Unknown"
+
+    def pytype(self) -> Literal["Unknown"]:
         return "Unknown"
 
     def _infer(self, context: InferenceContext | None = None):
@@ -5515,6 +5545,39 @@ class MatchOr(Pattern):
         self.patterns = patterns
 
 
+def _infer_templatelib_instance(
+    node: TemplateStr | Interpolation,
+    classname: str,
+    context: InferenceContext | None,
+) -> Generator[InferenceResult, None, InferenceErrorInfo | None]:
+    """Infer an instance of a ``string.templatelib`` class (3.14+).
+
+    The standard library defines ``Template`` / ``Interpolation`` via
+    ``type(t"...")``, which is not statically inferable on its own; a brain
+    plugin rebuilds the real classes from the live objects so this resolves.
+    The returned instance carries *node* so that its members (e.g.
+    ``Template.strings`` or ``Interpolation.value``) can be inferred from the
+    actual template contents.
+    """
+    from astroid import objects  # pylint: disable=import-outside-toplevel
+    from astroid.nodes import ClassDef  # pylint: disable=import-outside-toplevel
+
+    try:
+        template_module = AstroidManager().ast_from_module_name("string.templatelib")
+        class_node = template_module[classname]
+    except (AstroidError, KeyError):
+        yield util.Uninferable
+        return
+    inferred_cls = util.safe_infer(class_node, context)
+    if not isinstance(inferred_cls, ClassDef):
+        yield util.Uninferable
+        return
+    if isinstance(node, TemplateStr):
+        yield objects.TemplateStrInstance(inferred_cls, node, context)
+    else:
+        yield objects.InterpolationInstance(inferred_cls, node, context)
+
+
 class TemplateStr(NodeNG):
     """Class representing an :class:`ast.TemplateStr` node.
 
@@ -5549,6 +5612,13 @@ class TemplateStr(NodeNG):
 
     def get_children(self) -> Iterator[NodeNG]:
         yield from self.values
+
+    def _infer(
+        self, context: InferenceContext | None = None, **kwargs: Any
+    ) -> Generator[InferenceResult, None, InferenceErrorInfo | None]:
+        # A t-string evaluates to a ``string.templatelib.Template`` instance
+        # at runtime, not to a ``str`` (unlike an f-string / JoinedStr).
+        yield from _infer_templatelib_instance(self, "Template", context)
 
 
 class Interpolation(NodeNG):
@@ -5621,6 +5691,13 @@ class Interpolation(NodeNG):
         yield self.value
         if self.format_spec:
             yield self.format_spec
+
+    def _infer(
+        self, context: InferenceContext | None = None, **kwargs: Any
+    ) -> Generator[InferenceResult, None, InferenceErrorInfo | None]:
+        # An interpolation field evaluates to a
+        # ``string.templatelib.Interpolation`` instance at runtime.
+        yield from _infer_templatelib_instance(self, "Interpolation", context)
 
 
 # constants ##############################################################

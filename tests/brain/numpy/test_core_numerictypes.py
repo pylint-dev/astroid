@@ -414,6 +414,27 @@ class NumpyBrainCoreNumericTypesTest(unittest.TestCase):
                 self.assertIsInstance(cls_node, nodes.ClassDef)
                 self.assertEqual(cls_node.name, type_)
 
+    def test_generic_instances_are_subscriptable(self):
+        """Test that subscripting instances of types deriving from generic infers.
+
+        ``numpy.generic`` defines ``__getitem__`` (``np.int16(5)[()]`` is valid),
+        and ``np.int16(array)`` returns an ``ndarray``.
+
+        pylint-dev/pylint#9590
+        """
+        for type_ in ("generic", "bool_", "float64", "int16", "uint8"):
+            for code in (
+                f"np.{type_:s}(np.array([1, 2, 3]))[0]",
+                f"np.{type_:s}(2)[()]",
+            ):
+                with self.subTest(code=code):
+                    node = builder.extract_node(f"""
+                    import numpy as np
+                    {code:s} #@
+                    """)
+                    self.assertIsInstance(node, nodes.Subscript)
+                    self.assertEqual(node.inferred(), [Uninferable])
+
     @unittest.skipUnless(
         HAS_NUMPY and numpy_version_2_or_later(),
         "This test requires the numpy library with version 2 or later.",
