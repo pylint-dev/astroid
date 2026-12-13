@@ -14,7 +14,7 @@ import typing
 import warnings
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from functools import cached_property
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, Union
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, Union, cast
 
 from astroid import decorators, protocols, util
 from astroid.bases import Instance, _infer_stmts
@@ -2457,6 +2457,13 @@ class Dict(NodeNG, Instance):
             yield new_seq
 
     @staticmethod
+    def _infer_item(
+        item: InferenceResult, context: InferenceContext | None
+    ) -> InferenceResult:
+        inferred = util.safe_infer(item, context=context)
+        return inferred if inferred else item
+
+    @staticmethod
     def _update_with_replacement(
         lhs_dict: dict[SuccessfulInferenceResult, SuccessfulInferenceResult],
         rhs_dict: dict[SuccessfulInferenceResult, SuccessfulInferenceResult],
@@ -2497,12 +2504,19 @@ class Dict(NodeNG, Instance):
                 unpack_items = double_starred._infer_map(context)
                 values = self._update_with_replacement(values, unpack_items)
             else:
-                key = util.safe_infer(name, context=context)
-                safe_value = util.safe_infer(value, context=context)
-                if any(not elem for elem in (key, safe_value)):
-                    raise InferenceError(node=self, context=context)
-                # safe_value is SuccessfulInferenceResult as bool(Uninferable) == False
-                values = self._update_with_replacement(values, {key: safe_value})
+                # Keep the raw key or value when it cannot be inferred,
+                # matching plain dict inference: only the unpacked
+                # mapping itself must be inferable to a Dict.
+                key = self._infer_item(name, context)
+                safe_value = self._infer_item(value, context)
+                values = self._update_with_replacement(
+                    values,
+                    {
+                        cast("SuccessfulInferenceResult", key): cast(
+                            "SuccessfulInferenceResult", safe_value
+                        )
+                    },
+                )
         return values
 
 
