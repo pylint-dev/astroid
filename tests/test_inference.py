@@ -2488,16 +2488,38 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         assert all(isinstance(key, Instance) for key in keys)
 
     def test_dict_inference_uninferable_item_with_unpack(self) -> None:
-        """An uninferable plain item does not make the whole dict fail.
+        """An uninferable value does not make the whole dict fail.
 
         Regression test for https://github.com/pylint-dev/astroid/issues/1649
         """
-        node = extract_node("b = {}\nd = {**b, B(): unknown} #@\n")
+        code = """
+        class B:
+            ...
+
+        b = {}
+        d = {**b, B(): unknown} #@
+        """
+        node = extract_node(code)
         inferred = node.targets[0].inferred()[0]
         assert isinstance(inferred, nodes.Dict)
         [(key, value)] = inferred.items
-        assert isinstance(key, nodes.Call)
+        assert isinstance(key, Instance)
         assert isinstance(value, nodes.Name)
+
+    def test_dict_inference_uninferable_key_with_unpack(self) -> None:
+        """An uninferable key next to a DictUnpack stays uninferable.
+
+        The unknown key may replace any item from the unpacked
+        mapping, so lookups must not return an earlier item as if
+        it were the only answer.
+        """
+        node = extract_node("""
+        DEFAULTS = {"callback": 0}
+        def configure(key, value):
+            options = {**DEFAULTS, key: value}
+            options["callback"]  #@
+        """)
+        assert node.inferred() == [Uninferable]
 
     def test_dict_invalid_args(self) -> None:
         invalid_values = ["dict(*1)", "dict(**lala)", "dict(**[])"]
