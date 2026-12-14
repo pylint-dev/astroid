@@ -2504,10 +2504,14 @@ class Dict(NodeNG, Instance):
                 unpack_items = double_starred._infer_map(context)
                 values = self._update_with_replacement(values, unpack_items)
             else:
-                # Keep the raw key or value when it cannot be inferred,
+                key = util.safe_infer(name, context=context)
+                if not key:
+                    # Unknown key: it may replace any earlier item,
+                    # so the resulting mapping cannot be known.
+                    raise InferenceError(node=self, context=context)
+                # Keep the raw value when it cannot be inferred,
                 # matching plain dict inference: only the unpacked
                 # mapping itself must be inferable to a Dict.
-                key = self._infer_item(name, context)
                 safe_value = self._infer_item(value, context)
                 values = self._update_with_replacement(
                     values,
