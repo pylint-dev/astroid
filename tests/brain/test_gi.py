@@ -57,6 +57,16 @@ class GiBrainClassificationTest(unittest.TestCase):
             "Method does not accept 'self' as first argument",
         )
 
+    def test_gi_method_classification_with_return_annotation(self):
+        """A method whose signature is ``(self) -> None`` is still a method."""
+        inferred = self._inferred_gi_symbol("Gio", "2.0", "Application.do_activate")
+        self.assertEqual(len(inferred), 1)
+        self.assertEqual(inferred[0].pytype(), "builtins.instancemethod")
+
+        funcdef = inferred[0].frame()
+        self.assertIsInstance(funcdef, nodes.FunctionDef)
+        self.assertEqual(funcdef.argnames()[0], "self")
+
 
 class RequireVersionMatchTest(unittest.TestCase):
     """``_looks_like_require_version`` must only match gi's ``require_version``.

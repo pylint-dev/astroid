@@ -1,0 +1,5 @@
+Fix ``brain_gi`` classifying PyGObject methods with no arguments, such as
+``do_activate``, as functions when their signature has a return annotation
+(``(self) -> None``). This caused false positive ``arguments-differ`` messages in pylint.
+
+Closes pylint-dev/pylint#12019
