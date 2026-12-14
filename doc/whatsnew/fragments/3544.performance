@@ -1,0 +1,7 @@
+The inference cache is no longer emptied each time an inference tip is set on a
+node while a module is built. The attributes assigned in a module are now
+inferred after its transforms ran, so nothing outdated is kept in the meantime.
+Building a module is faster, and so is inferring code that relies on the
+``numpy`` brains.
+
+Refs #3544
