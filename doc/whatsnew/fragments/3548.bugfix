@@ -1,0 +1,6 @@
+A numpy ufunc called on an object that defines ``__array_ufunc__``, such as a
+pandas ``Series`` or ``DataFrame``, is no longer inferred as an ``ndarray``,
+since that object decides what the call returns. This removes false positive
+``no-member`` messages in pylint such as ``np.log(series).ewm(...)``.
+
+Closes #3548
