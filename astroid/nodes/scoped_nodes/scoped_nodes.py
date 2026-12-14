@@ -1823,6 +1823,20 @@ def _class_type(
     return klass._type
 
 
+def _depends_on_a_call(klass: ClassDef) -> bool:
+    """Whether the class is defined in a function.
+
+    Its bases can then come from the arguments of the function, so they are
+    not the same for every caller.
+    """
+    parent = klass.parent
+    while parent is not None:
+        if isinstance(parent, (FunctionDef, Lambda)):
+            return True
+        parent = parent.parent
+    return False
+
+
 def get_wrapping_class(node: NodeNG) -> ClassDef | None:
     """Get the class that wraps the given node.
 
@@ -1877,6 +1891,10 @@ class ClassDef(
     _type: Literal["class", "exception", "metaclass"] | None = None
     _metaclass: NodeNG | None = None
     _metaclass_hack = False
+    _ancestors_cache: (
+        tuple[tuple[SuccessfulInferenceResult, ...], tuple[ClassDef, ...]] | None
+    ) = None
+    """The bases this class had when its ancestors were computed, and the ancestors."""
     hide = False
     type = property(
         _class_type,
@@ -2211,15 +2229,41 @@ class ClassDef(
 
         :returns: The base classes
         """
+        if context is None:
+            context = InferenceContext()
+        cached = self._ancestors_cache
+        if (
+            recurs
+            and cached is not None
+            and context.nodes_inferred <= context.max_inferred
+            and not AstroidManager.builds_in_progress
+            # Nodes compare by identity: any change to the bases is seen.
+            and cached[0] == tuple(self.bases)
+        ):
+            yield from cached[1]
+            return
+
+        # Only what a caller with nothing in its context sees is kept: the path
+        # can cut a base short, and so can a module that is not complete yet.
+        keep = recurs and not (
+            context.path
+            or context.callcontext
+            or context.boundnode
+            or context.constraints
+            or context.extra_context
+            or AstroidManager.builds_in_progress
+        )
+        bases_before = tuple(self.bases)
+        ancestors: list[ClassDef] = []
+        # The walk stays in this generator: a second one per class would halve
+        # the depth of the hierarchies that fit in the recursion limit.
         # FIXME: should be possible to choose the resolution order
         # FIXME: inference make infinite loops possible here
         yielded = {self}
-        if context is None:
-            context = InferenceContext()
         if not self.bases and self.qname() != "builtins.object":
             # This should always be a ClassDef (which we don't assert for)
-            yield builtin_lookup("object")[1][0]  # type: ignore[misc]
-            return
+            ancestors.append(builtin_lookup("object")[1][0])  # type: ignore[arg-type]
+            yield ancestors[0]
 
         for stmt in self.bases:
             with context.restore_path():
@@ -2234,6 +2278,7 @@ class ClassDef(
                             if baseobj in yielded:
                                 continue
                             yielded.add(baseobj)
+                            ancestors.append(baseobj)
                             yield baseobj
                         if not recurs:
                             continue
@@ -2244,9 +2289,18 @@ class ClassDef(
                             if grandpa in yielded:
                                 continue
                             yielded.add(grandpa)
+                            ancestors.append(grandpa)
                             yield grandpa
                 except InferenceError:
                     continue
+        if (
+            keep
+            and context.nodes_inferred <= context.max_inferred
+            and not AstroidManager.builds_in_progress
+            and not _depends_on_a_call(self)
+            and not any(_depends_on_a_call(ancestor) for ancestor in ancestors)
+        ):
+            self._ancestors_cache = (bases_before, tuple(ancestors))
 
     def local_attr_ancestors(
         self, name: str, context: InferenceContext | None = None

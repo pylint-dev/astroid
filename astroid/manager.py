@@ -10,6 +10,7 @@ from various source and using a cache of built modules)
 from __future__ import annotations
 
 import collections
+import contextlib
 import os
 import types
 import zipimport
@@ -55,6 +56,13 @@ class AstroidManager:
     """
 
     name = "astroid loader"
+    builds_in_progress: ClassVar[int] = 0
+    """Number of modules being built or transformed right now.
+
+    While this is not zero some classes are incomplete: a brain may still
+    rewrite their bases, and the modules they import may be half built. What
+    is inferred about them in the meantime must not be kept.
+    """
     brain: ClassVar[AstroidManagerBrain] = {
         "astroid_cache": {},
         "_mod_file_cache": {},
@@ -124,6 +132,15 @@ class AstroidManager:
     @prefer_stubs.setter
     def prefer_stubs(self, value: bool) -> None:
         AstroidManager.brain["prefer_stubs"] = value
+
+    @contextlib.contextmanager
+    def building(self) -> Iterator[None]:
+        """Mark that a module is being built or transformed."""
+        AstroidManager.builds_in_progress += 1
+        try:
+            yield
+        finally:
+            AstroidManager.builds_in_progress -= 1
 
     def visit_transforms(self, node: nodes.NodeNG) -> InferenceResult:
         """Visit the transforms and apply them to the given *node*."""
