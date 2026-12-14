@@ -10,6 +10,7 @@ from various source and using a cache of built modules)
 from __future__ import annotations
 
 import collections
+import copy
 import os
 import types
 import zipimport
@@ -46,6 +47,16 @@ def safe_repr(obj: Any) -> str:
         return repr(obj)
     except Exception:  # pylint: disable=broad-except
         return "???"
+
+
+def _uncached(error: AstroidImportError) -> AstroidImportError:
+    """Return a copy of a cached ``error`` that is safe to raise.
+
+    As an exception propagates, Python attaches a fresh traceback to the object
+    being raised. Raising the cached instance itself would pin the whole caller
+    stack in the cache, and re-pin a new one on every cache hit.
+    """
+    return copy.copy(error).with_traceback(None)
 
 
 class AstroidManager:
@@ -328,9 +339,10 @@ class AstroidManager:
         self, modname: str, contextfile: str | None
     ) -> spec.ModuleSpec:
         cache_key = (modname, contextfile)
-        try:
-            cached = self._mod_file_cache[cache_key]
-        except KeyError:
+        # Not a lookup that raises ``KeyError``: the ``ImportError`` kept below would
+        # hold it as its ``__context__``, and with it the stack of the caller.
+        cached = self._mod_file_cache.get(cache_key)
+        if cached is None:
             try:
                 module_spec = file_info_from_modpath(
                     modname.split("."), context_file=contextfile
@@ -339,16 +351,16 @@ class AstroidManager:
                 error = AstroidImportError(
                     "Failed to import module {modname} with error:\n{error}.",
                     modname=modname,
-                    # we remove the traceback here to save on memory usage (since these exceptions are cached)
-                    error=e.with_traceback(None),
+                    # A copy, as the cached exception keeps it: clearing the
+                    # traceback of ``e`` itself does not last on PyPy.
+                    error=copy.copy(e).with_traceback(None),
                 )
                 self._mod_file_cache[cache_key] = error
-                raise error from None
+                raise _uncached(error) from None
             self._mod_file_cache[cache_key] = module_spec
             return module_spec
         if isinstance(cached, AstroidImportError):
-            # we remove the traceback here to save on memory usage (since these exceptions are cached)
-            raise cached.with_traceback(None)
+            raise _uncached(cached)
         return cached
 
     def ast_from_module(
