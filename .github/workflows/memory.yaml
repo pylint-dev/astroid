@@ -1,0 +1,46 @@
+name: Memory
+
+# Peak memory of inference on real code, see tests/memory. A cache that keeps
+# trees alive passes every unit test but grows with the amount of code
+# inferred; astroid 4.4.0 shipped one that took a pylint run on astropy from
+# 250 MB to 2 GB. Peak memory, unlike wall time, repeats within about 1% on a
+# shared runner, so a fixed limit per test is enough.
+
+on:
+  push:
+    branches:
+      - main
+      - maintenance/**
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  memory:
+    name: Check peak memory
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Python 3.13
+        id: python
+        uses: actions/setup-python@v7.1.0
+        with:
+          # The limits in tests/memory were measured on 3.13.
+          python-version: "3.13"
+          check-latest: true
+
+      - name: Install dependencies
+        run: |
+          python -m pip install -U pip
+          pip install -e . --group memory
+
+      - name: Run memory tests
+        run: pytest tests/memory --memray
