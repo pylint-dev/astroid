@@ -771,3 +771,20 @@ def test_get_module_part_respects_case_on_case_insensitive_filesystem(
         )
     finally:
         astroid.MANAGER.clear_cache()
+
+
+def test_name_in_directory_unreadable_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory that cannot be listed holds no module, like for importlib."""
+    (tmp_path / "module.py").write_text("")
+
+    def unreadable(path: str) -> list[str]:
+        raise PermissionError(path)
+
+    monkeypatch.setattr(os, "listdir", unreadable)
+    modutils.cached_os_listdir.cache_clear()
+    try:
+        assert not modutils.name_in_directory(str(tmp_path), "module.py")
+    finally:
+        modutils.cached_os_listdir.cache_clear()

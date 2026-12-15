@@ -1,0 +1,6 @@
+Module names are now matched case-sensitively, like Python's import system,
+even on a case-insensitive filesystem such as macOS's. ``from package import Base``
+no longer resolves the class ``Base`` to the submodule ``package/base.py``, which
+made pylint miss ``cyclic-import`` on macOS.
+
+Refs pylint-dev/pylint#9168
