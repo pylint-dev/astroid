@@ -3,6 +3,9 @@ name: Test pylint
 on:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test-pylint-with-astroid-sha:
     uses: pylint-dev/pylint/.github/workflows/tests.yaml@main
