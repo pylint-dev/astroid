@@ -101,3 +101,9 @@ repos:
     rev: v2.4.3
     hooks:
       - id: codespell
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.33.1
+    hooks:
+      - id: zizmor
+        # pre-commit.ci has no network access, and no token for the online audits.
+        args: ["--no-progress", "--offline"]

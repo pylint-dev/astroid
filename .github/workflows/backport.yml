@@ -1,6 +1,7 @@
 name: Backport
 on:
-  pull_request_target:
+  # Safe: runs only on merged PRs and never checks out the PR's code.
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
     types:
       - closed
       - labeled

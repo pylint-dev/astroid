@@ -1,7 +1,8 @@
 name: Add 'skip news' label to bot PRs
 
 on:
-  pull_request_target:
+  # Safe: only adds a label through the API and never checks out the PR's code.
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
     types: [opened, reopened]
 
 permissions:
@@ -16,7 +17,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Add 'Skip news :mute:' label
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             await github.rest.issues.addLabels({

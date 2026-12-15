@@ -7,6 +7,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Wait a week before proposing a new release, so a compromised one is
+    # more likely to be found and pulled first.
+    cooldown:
+      default-days: 7
     labels:
       - "dependency"
     open-pull-requests-limit: 10
@@ -20,6 +24,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Wait a week before proposing a new release, so a compromised one is
+    # more likely to be found and pulled first.
+    cooldown:
+      default-days: 7
     labels:
       - "dependency"
     open-pull-requests-limit: 10
