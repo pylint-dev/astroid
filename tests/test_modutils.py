@@ -729,3 +729,45 @@ def test_no_import_done_for_submodule_sharing_std_lib_name() -> None:
             )
     finally:
         sys.path.pop(0)
+
+
+def test_get_module_part_respects_case_on_case_insensitive_filesystem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A class named like a submodule must not resolve to that submodule.
+
+    On a case-insensitive filesystem (macOS), ``os.path.isfile`` finds
+    ``package/base.py`` when asked for ``package/Base.py``; Python's import
+    system does not, and neither should astroid.
+    Regression test for https://github.com/pylint-dev/pylint/issues/9168
+    """
+    package = tmp_path / "package"
+    package.mkdir()
+    (package / "__init__.py").write_text("from package.base import Base\n")
+    (package / "base.py").write_text("class Base:\n    pass\n")
+    (package / "subpackage").mkdir()
+    (package / "subpackage" / "__init__.py").write_text("")
+    real_isfile = os.path.isfile
+
+    def case_insensitive_isfile(path: str | os.PathLike[str]) -> bool:
+        path = Path(path)
+        if not path.parent.is_dir():
+            return False
+        return any(
+            child.name.lower() == path.name.lower() and real_isfile(child)
+            for child in path.parent.iterdir()
+        )
+
+    monkeypatch.setattr(os.path, "isfile", case_insensitive_isfile)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    astroid.MANAGER.clear_cache()
+    try:
+        assert case_insensitive_isfile(package / "Base.py")
+        assert modutils.get_module_part("package.Base") == "package"
+        assert modutils.get_module_part("package.base.Base") == "package.base"
+        assert modutils.get_module_part("package.Subpackage.thing") == "package"
+        assert (
+            modutils.get_module_part("package.subpackage.thing") == "package.subpackage"
+        )
+    finally:
+        astroid.MANAGER.clear_cache()
