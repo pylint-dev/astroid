@@ -1,0 +1,15 @@
+rules:
+  dangerous-triggers:
+    # These workflows need privileged context by design. They never check out
+    # or execute untrusted PR code:
+    # - backport.yml: pull_request_target to open backport PRs when a
+    #   maintainer applies a label
+    # - label_skip_news.yaml: pull_request_target to label pre-commit.ci PRs
+    ignore:
+      - backport.yml
+      - label_skip_news.yaml
+  unpinned-uses:
+    # test-pylint.yml runs pylint's test workflow from pylint's main on
+    # purpose, to check astroid against the pylint under development.
+    ignore:
+      - test-pylint.yml
