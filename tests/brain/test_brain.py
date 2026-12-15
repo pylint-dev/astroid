@@ -323,6 +323,16 @@ class PrivateModuleQnameTests(unittest.TestCase):
         """)
         assert next(node.infer()).qname() == "collections.abc.Mapping"
 
+    def test_private_module_inference_qname_uses_public_module(self) -> None:
+        # Inference can reach the definitions through the private module
+        # itself (on Python 3.13+, ``collections.abc`` is an alias of
+        # ``_collections_abc``); the qname must still use the public name.
+        node = builder.extract_node("""
+        import _collections_abc
+        _collections_abc.Iterable
+        """)
+        assert next(node.infer()).qname() == "collections.abc.Iterable"
+
     @pytest.mark.skipif(not PY312_PLUS, reason="datetime brain requires 3.12+")
     def test_datetime_qname_uses_public_module(self) -> None:
         node = builder.extract_node("""
