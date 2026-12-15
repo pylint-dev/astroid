@@ -16,6 +16,7 @@ import astroid
 from astroid import MANAGER, builder, nodes, objects, test_utils, util
 from astroid.bases import Instance
 from astroid.brain.brain_namedtuple_enum import _get_namedtuple_fields
+from astroid.brain.helpers import build_extension_from_private_module
 from astroid.const import PY312_PLUS, PY313_PLUS, PY314_PLUS, PY315_PLUS
 from astroid.exceptions import (
     AttributeInferenceError,
@@ -214,7 +215,7 @@ class CollectionsBrain(unittest.TestCase):
         assertEqualMro(
             inferred,
             [
-                "_collections_abc.Hashable",
+                "collections.abc.Hashable",
                 "builtins.object",
             ],
         )
@@ -232,12 +233,12 @@ class CollectionsBrain(unittest.TestCase):
         assertEqualMro(
             inferred,
             [
-                "_collections_abc.MutableSet",
-                "_collections_abc.Set",
-                "_collections_abc.Collection",
-                "_collections_abc.Sized",
-                "_collections_abc.Iterable",
-                "_collections_abc.Container",
+                "collections.abc.MutableSet",
+                "collections.abc.Set",
+                "collections.abc.Collection",
+                "collections.abc.Sized",
+                "collections.abc.Iterable",
+                "collections.abc.Container",
                 "builtins.object",
             ],
         )
@@ -258,8 +259,8 @@ class CollectionsBrain(unittest.TestCase):
             inferred,
             [
                 ".Derived",
-                "_collections_abc.Iterator",
-                "_collections_abc.Iterable",
+                "collections.abc.Iterator",
+                "collections.abc.Iterable",
                 "builtins.object",
             ],
         )
@@ -289,9 +290,9 @@ class CollectionsBrain(unittest.TestCase):
             inferred,
             [
                 ".Derived",
-                "_collections_abc.Hashable",
-                "_collections_abc.Iterator",
-                "_collections_abc.Iterable",
+                "collections.abc.Hashable",
+                "collections.abc.Iterator",
+                "collections.abc.Iterable",
                 "builtins.object",
             ],
         )
@@ -303,6 +304,57 @@ class CollectionsBrain(unittest.TestCase):
         """)
         inferred = next(node.infer())
         self.assertIs(inferred, util.Uninferable)
+
+
+class PrivateModuleQnameTests(unittest.TestCase):
+    """Regression tests for https://github.com/pylint-dev/astroid/issues/3255."""
+
+    def test_collections_abc_qname_uses_public_module(self) -> None:
+        node = builder.extract_node("""
+        import collections.abc
+        collections.abc.Iterable
+        """)
+        assert next(node.infer()).qname() == "collections.abc.Iterable"
+
+    def test_collections_abc_mapping_qname_uses_public_module(self) -> None:
+        node = builder.extract_node("""
+        import collections.abc
+        collections.abc.Mapping
+        """)
+        assert next(node.infer()).qname() == "collections.abc.Mapping"
+
+    @pytest.mark.skipif(not PY312_PLUS, reason="datetime brain requires 3.12+")
+    def test_datetime_qname_uses_public_module(self) -> None:
+        node = builder.extract_node("""
+        import datetime
+        datetime.datetime.utcnow
+        """)
+        assert next(node.infer()).qname() == "datetime.datetime.utcnow"
+
+    @pytest.mark.skipif(not PY312_PLUS, reason="datetime brain requires 3.12+")
+    def test_datetime_now_still_infers(self) -> None:
+        node = builder.extract_node("""
+        import datetime
+        datetime.datetime.now()
+        """)
+        assert next(node.infer()).qname() == "datetime.datetime"
+
+    @pytest.mark.skipif(not PY312_PLUS, reason="datetime brain requires 3.12+")
+    def test_extension_prunes_private_imports(self) -> None:
+        extension = build_extension_from_private_module("_pydatetime")
+        assert "datetime" in extension.locals
+        assert "sys" not in extension.locals
+
+    def test_build_extension_falls_back_without_source(self) -> None:
+        # ``sys`` is a builtin module without a Python source file, so the
+        # helper falls back to the star-import build.
+        extension = build_extension_from_private_module("sys")
+        assert extension.locals
+        assert all(
+            isinstance(obj, nodes.ImportFrom)
+            for objs in extension.locals.values()
+            for obj in objs
+        )
 
 
 class TypingBrain(unittest.TestCase):
@@ -766,12 +818,12 @@ class TypingBrain(unittest.TestCase):
             [
                 ".Derived1",
                 "typing.MutableSet",
-                "_collections_abc.MutableSet",
-                "_collections_abc.Set",
-                "_collections_abc.Collection",
-                "_collections_abc.Sized",
-                "_collections_abc.Iterable",
-                "_collections_abc.Container",
+                "collections.abc.MutableSet",
+                "collections.abc.Set",
+                "collections.abc.Collection",
+                "collections.abc.Sized",
+                "collections.abc.Iterable",
+                "collections.abc.Container",
                 "builtins.object",
             ],
         )
@@ -817,7 +869,7 @@ class TypingBrain(unittest.TestCase):
             inferred,
             [
                 "typing.Hashable",
-                "_collections_abc.Hashable",
+                "collections.abc.Hashable",
                 "builtins.object",
             ],
         )
@@ -835,12 +887,12 @@ class TypingBrain(unittest.TestCase):
             inferred,
             [
                 "typing.MutableSet",
-                "_collections_abc.MutableSet",
-                "_collections_abc.Set",
-                "_collections_abc.Collection",
-                "_collections_abc.Sized",
-                "_collections_abc.Iterable",
-                "_collections_abc.Container",
+                "collections.abc.MutableSet",
+                "collections.abc.Set",
+                "collections.abc.Collection",
+                "collections.abc.Sized",
+                "collections.abc.Iterable",
+                "collections.abc.Container",
                 "builtins.object",
             ],
         )
@@ -861,10 +913,10 @@ class TypingBrain(unittest.TestCase):
             [
                 ".Derived",
                 "typing.Hashable",
-                "_collections_abc.Hashable",
+                "collections.abc.Hashable",
                 "typing.Iterator",
-                "_collections_abc.Iterator",
-                "_collections_abc.Iterable",
+                "collections.abc.Iterator",
+                "collections.abc.Iterable",
                 "builtins.object",
             ],
         )
