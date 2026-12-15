@@ -6491,6 +6491,87 @@ def test_class_attribute_only_set_by_the_metaclass() -> None:
     assert sorted(inferred.value for inferred in node.inferred()) == [1, 2]
 
 
+@pytest.mark.parametrize("klass", ["Klass", "Child"])
+def test_attributes_set_on_the_class_by_its_metaclass(klass: str) -> None:
+    """The attributes that a metaclass sets on a class are attributes of that class.
+
+    They can be accessed from its instances, unlike the metaclass' own attributes.
+    Regression test for https://github.com/pylint-dev/pylint/issues/3339.
+    """
+    module = parse(f"""
+    class BaseMeta(type):
+        def __init__(cls, name, bases, namespace):
+            super().__init__(name, bases, namespace)
+            cls.in_base_init = 1
+
+    class Meta(BaseMeta):
+        own = 2
+
+        def __new__(mcs, name, bases, namespace):
+            cls = super().__new__(mcs, name, bases, namespace)
+            cls.in_new = 3
+            mcs.on_metaclass = 4
+            return cls
+
+        def __init__(cls, name, bases, namespace):
+            super().__init__(name, bases, namespace)
+            cls.in_init = 5
+            cls.shadowed = 6
+
+        def method(cls):
+            cls.in_method = 7
+
+        @classmethod
+        def class_method(mcs):
+            mcs.in_class_method = 8
+
+    class Klass(metaclass=Meta):
+        shadowed = 9
+
+    class Child(Klass):
+        pass
+
+    {klass}()
+    """)
+    instance = next(module.body[-1].value.infer())
+    on_class_and_instance = {
+        "in_base_init": 1,
+        "in_new": 3,
+        "in_init": 5,
+        "in_method": 7,
+        "shadowed": 9,
+    }
+    for name, value in on_class_and_instance.items():
+        for node in (module[klass], instance):
+            assert [inferred.value for inferred in node.igetattr(name)] == [value]
+
+    on_class_only = {"own": 2, "on_metaclass": 4, "in_class_method": 8}
+    for name, value in on_class_only.items():
+        inferred_values = [inferred.value for inferred in module[klass].igetattr(name)]
+        assert inferred_values == [value]
+        with pytest.raises(InferenceError):
+            next(instance.igetattr(name))
+    with pytest.raises(InferenceError):
+        next(instance.igetattr("method"))
+
+
+def test_method_set_on_the_class_by_its_metaclass() -> None:
+    """A function that a metaclass sets on a class is bound to its instances."""
+    node = extract_node("""
+    class Meta(type):
+        def __init__(cls, name, bases, namespace):
+            cls.method = lambda self: 1
+
+    class Klass(metaclass=Meta):
+        pass
+
+    Klass().method  #@
+    """)
+    (method,) = node.inferred()
+    assert isinstance(method, BoundMethod)
+    assert method.bound.name == "Klass"
+
+
 def test_inferred_sequence_unpacking_works() -> None:
     inferred = next(extract_node("""
     def test(*args):
