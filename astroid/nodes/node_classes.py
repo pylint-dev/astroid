@@ -115,28 +115,29 @@ def _operand_pairs(
 
     The pairs come in the order of ``itertools.product``, but ``product``
     consumes both iterators entirely before its first pair. Here an operand
-    is only inferred as far as the caller iterates, and the right operand is
-    not inferred at all when the first value of the left one is
-    ``Uninferable``: the pair is then ``(Uninferable, Uninferable)``.
+    is only inferred as far as the caller iterates, and the pairs stop at the
+    first ``Uninferable`` value of either operand: the last pair is then
+    ``(Uninferable, Uninferable)``.
 
-    An operation stops at the first pair with an ``Uninferable`` operand, so
+    An operation is ``Uninferable`` as soon as one of its operands is, so
     inferring further only costs time, a lot of it when the right operand
     depends on the left one.
     """
     right_values: list[InferenceResult] = []
     for index, left in enumerate(left_iter):
         if isinstance(left, util.UninferableBase):
-            break
+            yield util.Uninferable, util.Uninferable
+            return
         if index:
             for right in right_values:
                 yield left, right
             continue
         for right in right_iter:
+            if isinstance(right, util.UninferableBase):
+                yield util.Uninferable, util.Uninferable
+                return
             right_values.append(right)
             yield left, right
-    else:
-        return
-    yield util.Uninferable, util.Uninferable
 
 
 def are_exclusive(stmt1, stmt2, exceptions: list[str] | None = None) -> bool:
@@ -1448,10 +1449,10 @@ class AugAssign(
         rhs_iter = self.value.infer(context=rhs_context)
 
         for lhs, rhs in _operand_pairs(lhs_iter, rhs_iter):
-            if any(isinstance(value, util.UninferableBase) for value in (rhs, lhs)):
-                # Don't know how to process this.
+            if isinstance(lhs, util.UninferableBase):
+                # Don't know how to process this. It is the last pair.
                 yield util.Uninferable
-                return
+                continue
 
             try:
                 yield from self._infer_binary_operation(
@@ -1567,10 +1568,10 @@ class BinOp(_base_nodes.OperatorNode):
         lhs_iter = left.infer(context=lhs_context)
         rhs_iter = right.infer(context=rhs_context)
         for lhs, rhs in _operand_pairs(lhs_iter, rhs_iter):
-            if any(isinstance(value, util.UninferableBase) for value in (rhs, lhs)):
-                # Don't know how to process this.
+            if isinstance(lhs, util.UninferableBase):
+                # Don't know how to process this. It is the last pair.
                 yield util.Uninferable
-                return
+                continue
 
             try:
                 yield from self._infer_binary_operation(
