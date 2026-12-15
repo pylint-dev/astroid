@@ -239,27 +239,52 @@ def _parse_arguments_into_strings(
     return pos_only, kw_only
 
 
+def _has_dataclass_slots(node: nodes.ClassDef) -> bool:
+    """Return True if the dataclass decorator was called with slots=True."""
+    return node.decorators is not None and any(
+        isinstance(decorator, nodes.Call)
+        and _looks_like_dataclass_decorator(decorator)
+        and any(
+            keyword.arg == "slots" and keyword.value.bool_value() is True
+            for keyword in decorator.keywords
+        )
+        for decorator in node.decorators.nodes
+    )
+
+
 def _get_previous_field_default(node: nodes.ClassDef, name: str) -> nodes.NodeNG | None:
-    """Get the default value of a previously defined field."""
+    """Get the default value that a field without a value inherits.
+
+    This is the value of the class attribute with the same name, so the nearest base
+    class that has one takes precedence. The base class doesn't have to be a dataclass.
+    """
     try:
         mro = node.mro()
     except MroError:
         return None
 
-    for base in reversed(mro):
-        if not base.is_dataclass:
-            continue
-        if name in base.locals:
-            for assign in base.locals[name]:
-                if (
-                    isinstance(assign.parent, nodes.AnnAssign)
-                    and assign.parent.value
-                    and isinstance(assign.parent.value, nodes.Call)
-                    and _looks_like_dataclass_field_call(assign.parent.value)
-                ):
-                    default = _get_field_default(assign.parent.value)
-                    if default:
+    for base in mro[1:]:
+        for attribute in reversed(base.locals.get(name, ())):
+            statement = attribute.parent
+            if isinstance(statement, nodes.AnnAssign) and statement.value is None:
+                # An annotation doesn't create a class attribute
+                continue
+            if not isinstance(statement, (nodes.AnnAssign, nodes.Assign)):
+                return None
+            if base.is_dataclass and isinstance(statement, nodes.AnnAssign):
+                if _has_dataclass_slots(base):
+                    # The class attribute is replaced by a slot
+                    return None
+                if isinstance(
+                    statement.value, nodes.Call
+                ) and _looks_like_dataclass_field_call(statement.value):
+                    default = _get_field_default(statement.value)
+                    if default and default[0] == "default":
                         return default[1]
+                    # dataclasses removes the class attribute of a field that doesn't
+                    # have a default value
+                    break
+            return statement.value
     return None
 
 
