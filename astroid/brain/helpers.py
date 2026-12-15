@@ -4,15 +4,79 @@
 
 from __future__ import annotations
 
+import importlib.util
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from astroid.builder import AstroidBuilder
 from astroid.exceptions import InferenceError
 from astroid.manager import AstroidManager
+from astroid.nodes import Assign, Const, List, Tuple
 from astroid.nodes.scoped_nodes import Module
 
 if TYPE_CHECKING:
     from astroid.nodes.node_ng import NodeNG
+
+
+def build_extension_from_private_module(private_name: str) -> Module:
+    """Build a module extender extension from a private module's source.
+
+    Some public modules (``datetime``, ``collections.abc``, ``decimal``) are
+    implemented by a private Python module (``_pydatetime``,
+    ``_collections_abc``, ``_pydecimal``). Building the extension with a
+    star import (``from _pydatetime import *``) leaves ``ImportFrom``
+    bindings in the public module, so inference follows them into the
+    private module and ``qname()`` leaks the private name (for example
+    ``_pydatetime.datetime.utcnow``).
+
+    Instead, parse the private module's source fresh so the extension holds
+    the real definitions; ``register_module_extender`` then reparents them
+    into the public module and ``qname()`` reports the public name. The
+    manager-cached private module is never mutated. Locals are pruned to
+    the private module's ``__all__`` plus underscore-prefixed names, so
+    helpers used by method bodies stay resolvable after reparenting while
+    unrelated imports do not leak into the public namespace.
+
+    Falls back to the star-import build when the private module has no
+    Python source file available.
+    """
+    spec = importlib.util.find_spec(private_name)
+    origin = spec.origin if spec is not None else None
+    if origin is None or not origin.endswith(".py"):
+        # Some private modules (``_collections_abc``) are frozen, so their
+        # spec has no source path; ask astroid's own finder for it.
+        from astroid import modutils  # pylint: disable=import-outside-toplevel
+
+        try:
+            origin = modutils.file_from_modpath([private_name])
+        except ImportError:
+            origin = None
+    if origin is None or not origin.endswith(".py"):
+        return AstroidBuilder(AstroidManager()).string_build(
+            f"from {private_name} import *"
+        )
+    extension = AstroidBuilder(AstroidManager()).file_build(
+        origin, modname=private_name
+    )
+    public_names: set[str] = set()
+    for stmt in extension.body:
+        if not isinstance(stmt, Assign):
+            continue
+        for target in stmt.targets:
+            if getattr(target, "name", None) != "__all__":
+                continue
+            if isinstance(stmt.value, (List, Tuple)):
+                public_names.update(
+                    elt.value
+                    for elt in stmt.value.elts
+                    if isinstance(elt, Const) and isinstance(elt.value, str)
+                )
+    extension.locals = {
+        name: objs
+        for name, objs in extension.locals.items()
+        if name in public_names or name.startswith("_")
+    }
+    return extension
 
 
 def register_module_extender(

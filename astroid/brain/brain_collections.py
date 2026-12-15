@@ -6,9 +6,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from astroid.brain.helpers import register_module_extender
-from astroid.builder import AstroidBuilder, extract_node, parse
-from astroid.const import PY313_PLUS
+from astroid.brain.helpers import (
+    build_extension_from_private_module,
+    register_module_extender,
+)
+from astroid.builder import extract_node, parse
 from astroid.context import InferenceContext
 from astroid.exceptions import AttributeInferenceError
 from astroid.manager import AstroidManager
@@ -28,11 +30,16 @@ def _collections_transform():
     """ + _deque_mock() + _ordered_dict_mock())
 
 
-def _collections_abc_313_transform() -> nodes.Module:
-    """See https://github.com/python/cpython/pull/124735"""
-    return AstroidBuilder(AstroidManager()).string_build(
-        "from _collections_abc import *"
-    )
+def _collections_abc_transform() -> nodes.Module:
+    """Build ``collections.abc`` from ``_collections_abc``.
+
+    ``collections/abc.py`` only re-exports ``_collections_abc`` with a star
+    import, which leaks the private module name into ``qname()``. Building
+    the extension from the private source reparents the real definitions
+    into ``collections.abc``. See also
+    https://github.com/python/cpython/pull/124735
+    """
+    return build_extension_from_private_module("_collections_abc")
 
 
 def _deque_mock():
@@ -127,7 +134,4 @@ def register(manager: AstroidManager) -> None:
         ClassDef, easy_class_getitem_inference, _looks_like_subscriptable
     )
 
-    if PY313_PLUS:
-        register_module_extender(
-            manager, "collections.abc", _collections_abc_313_transform
-        )
+    register_module_extender(manager, "collections.abc", _collections_abc_transform)
