@@ -1,0 +1,5 @@
+A dataclass field without a value now inherits the default of the nearest base class that
+has one, also if it was not given with ``field()``. pylint no longer reports
+``no-value-for-parameter`` if such an argument is left out.
+
+Refs #3556
