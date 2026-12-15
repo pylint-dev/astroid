@@ -222,10 +222,18 @@ def _overrides_ufuncs(value: InferenceResult) -> bool:
     return True
 
 
-def _clone(context: InferenceContext | None) -> InferenceContext | None:
+def _infer_all(
+    node: nodes.NodeNG, context: InferenceContext | None
+) -> list[InferenceResult]:
+    """Every value ``node`` may take, or none if its inference fails."""
     # Infer on a copy, so that the default inference of the call, which runs
     # when this tip gives up, does not see these nodes as already inferred.
-    return context.clone() if context is not None else None
+    try:
+        return list(
+            node.infer(context=context.clone() if context is not None else None)
+        )
+    except InferenceError:
+        return []
 
 
 def infer_ufunc_call(
@@ -237,19 +245,12 @@ def infer_ufunc_call(
     object that defines ``__array_ufunc__`` returns whatever that method
     returns. Fall back to the fake ufunc for every other call.
     """
-    try:
-        funcs = list(node.func.infer(context=_clone(context)))
-    except InferenceError as exc:
-        raise UseInferenceDefault from exc
+    funcs = _infer_all(node.func, context)
     if not funcs or not all(_is_fake_ufunc(func) for func in funcs):
         raise UseInferenceDefault
 
     for arg in node.args:
-        try:
-            values = list(arg.infer(context=_clone(context)))
-        except InferenceError:
-            continue
-        if any(_overrides_ufuncs(value) for value in values):
+        if any(_overrides_ufuncs(value) for value in _infer_all(arg, context)):
             return iter([util.Uninferable])
     raise UseInferenceDefault
 

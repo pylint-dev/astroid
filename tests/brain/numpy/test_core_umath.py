@@ -275,6 +275,48 @@ class NumpyBrainCoreUmathTest(unittest.TestCase):
         self.assertEqual(len(inferred_values), 1)
         self.assertEqual(inferred_values[0].value, 42)
 
+    def test_numpy_core_umath_functions_array_ufunc_override_fallback(self):
+        """Calls that do not pass an instance overriding ufuncs to a fake ufunc
+        keep the default inference.
+        """
+        node = builder.extract_node("""
+        import numpy as np
+
+        class Series:
+            def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+                return Series()
+
+        np.log(Series) #@
+        np.log(undefined_name) #@
+        """)
+        for call in node:
+            with self.subTest(call=call.as_string()):
+                inferred_values = list(call.infer())
+                self.assertEqual(len(inferred_values), 1)
+                self.assertEqual(inferred_values[0].pytype(), ".ndarray")
+
+    def test_numpy_core_umath_function_name_maybe_not_from_numpy(self):
+        """A name that may be bound to something other than a ufunc keeps the
+        default inference, which gives every possible value.
+        """
+        node = builder.extract_node("""
+        try:
+            from numpy import log
+        except ImportError:
+            def log(value):
+                return 42
+
+        class Series:
+            def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+                return Series()
+
+        log(Series()) #@
+        """)
+        inferred_values = list(node.infer())
+        self.assertEqual(len(inferred_values), 2)
+        self.assertEqual(inferred_values[0].pytype(), ".ndarray")
+        self.assertEqual(inferred_values[1].value, 42)
+
     @unittest.skipUnless(
         HAS_NUMPY and numpy_version_2_or_later(),
         "This test requires the numpy library with version 2 or later.",
