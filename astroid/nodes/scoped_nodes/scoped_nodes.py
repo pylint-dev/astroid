@@ -2399,7 +2399,8 @@ class ClassDef(
 
         # don't modify the list in self.locals!
         values: list[InferenceResult] = list(self.locals.get(name, []))
-        for classnode in self.ancestors(recurs=True, context=context):
+        ancestors = list(self.ancestors(recurs=True, context=context))
+        for classnode in ancestors:
             values += classnode.locals.get(name, [])
 
         if name in self.special_attributes and class_context and not values:
@@ -2411,7 +2412,7 @@ class ClassDef(
         if class_context:
             values += self._metaclass_lookup_attribute(name, context)
         elif not values:
-            values += self._get_attribute_set_by_metaclass(name, context)
+            values += self._get_attribute_set_by_metaclass(name, ancestors, context)
 
         result: list[InferenceResult] = []
         for value in values:
@@ -2444,7 +2445,7 @@ class ClassDef(
         return attrs
 
     def _get_attribute_set_by_metaclass(
-        self, name: str, context: InferenceContext | None
+        self, name: str, ancestors: list[ClassDef], context: InferenceContext | None
     ) -> list[node_classes.AssignAttr]:
         """Get the values that the metaclass assigns to an attribute of this class.
 
@@ -2452,7 +2453,13 @@ class ClassDef(
         classes. This is different for the ones that its methods set on the class, for
         example with ``cls.attribute = value`` in ``__init__``.
         """
-        metaclass = self.metaclass(context=copy_context(context))
+        # The ancestors are known already, so don't search them again in metaclass()
+        context = copy_context(context)
+        metaclass = None
+        for klass in (self, *ancestors):
+            metaclass = klass.declared_metaclass(context)
+            if metaclass is not None:
+                break
         if metaclass is self or not isinstance(metaclass, ClassDef):
             return []
         values: list[node_classes.AssignAttr] = []
