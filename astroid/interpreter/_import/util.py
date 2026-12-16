@@ -6,12 +6,26 @@ from __future__ import annotations
 
 import pathlib
 import sys
+from collections.abc import Sequence
 from functools import lru_cache
 from importlib._bootstrap_external import _NamespacePath  # type: ignore[attr-defined]
-from importlib.machinery import NamespaceLoader
+from importlib.machinery import ModuleSpec, NamespaceLoader, PathFinder
 from importlib.util import _find_spec_from_path  # type: ignore[attr-defined]
 
 from astroid.const import IS_PYPY
+
+
+def _find_spec_in_path(modname: str, path: Sequence[str]) -> ModuleSpec | None:
+    """Find the spec of modname in path only.
+
+    Unlike _find_spec_from_path(), this does not return the spec of an imported
+    module of the same name, and unlike PathFinder.find_spec(), a namespace
+    package does not need its parent package to be imported.
+    """
+    spec: ModuleSpec = PathFinder._get_spec(modname, path)  # type: ignore[attr-defined]
+    if spec.loader is None and not spec.submodule_search_locations:
+        return None
+    return spec
 
 
 @lru_cache(maxsize=4096)
@@ -29,7 +43,7 @@ def is_namespace(modname: str, path: str | None = None) -> bool:
 
     STD_AND_EXT_LIB_DIRS = STD_LIB_DIRS.union(EXT_LIB_DIRS)
 
-    if modname in sys.builtin_module_names:
+    if path is None and modname in sys.builtin_module_names:
         return False
 
     # setuptools' distutils shim answers find_spec("distutils") by importing
@@ -53,9 +67,17 @@ def is_namespace(modname: str, path: str | None = None) -> bool:
         try:
             # Both the modname and the path are built iteratively, with the
             # path (e.g. ['a', 'a/b', 'a/b/c']) lagging the modname by one
-            found_spec = _find_spec_from_path(
-                working_modname, path=last_submodule_search_locations
-            )
+            if path is None:
+                found_spec = _find_spec_from_path(
+                    working_modname, path=last_submodule_search_locations
+                )
+            else:
+                # Only what path holds counts, not a module of the same name
+                # that is builtin or already imported.
+                assert last_submodule_search_locations is not None
+                found_spec = _find_spec_in_path(
+                    working_modname, last_submodule_search_locations
+                )
         except AttributeError:
             return False
         except ValueError:

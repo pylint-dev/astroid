@@ -331,6 +331,7 @@ class AstroidManagerTest(resources.SysPathSetup, unittest.TestCase):
     def test_module_is_not_namespace(self) -> None:
         self.assertFalse(util.is_namespace("tests.testdata.python3.data.all"))
         self.assertFalse(util.is_namespace("__main__"))
+        self.assertFalse(util.is_namespace("sys"))
         self.assertFalse(
             util.is_namespace(next(iter(EXT_LIB_DIRS)).rsplit("/", maxsplit=1)[-1]),
         )

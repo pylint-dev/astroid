@@ -1,0 +1,6 @@
+``is_namespace()`` given a path now only searches that path, so a namespace package
+named like a builtin module such as ``time``, or like a module that is already
+imported such as ``json``, is recognized there.
+
+Refs #3614
+Refs pylint-dev/pylint#10278
