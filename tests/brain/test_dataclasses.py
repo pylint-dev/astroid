@@ -1196,6 +1196,15 @@ def test_dataclass_non_default_argument_after_default() -> None:
             None,
             id="slots",
         ),
+        pytest.param(
+            """
+            class A:
+                x, y = 1, 2
+            """,
+            # There is a default at runtime, but only plain assignments are supported
+            None,
+            id="unpacked-value",
+        ),
     ],
 )
 def test_dataclass_field_inherits_default(
