@@ -93,7 +93,7 @@ class AttrsTest(unittest.TestCase):
         """
         module = astroid.parse("""
         import attrs
-        from attrs import field, mutable, frozen, define
+        from attrs import Factory, field, mutable, frozen, define
         from attrs import mutable as my_mutable
 
         @attrs.define
@@ -150,9 +150,23 @@ class AttrsTest(unittest.TestCase):
         @frozen
         class Legs:
             d = attrs.field(default=attrs.Factory(dict))
+
+        @attrs.define
+        class Ham:
+            d: dict = attrs.Factory(dict)
+
+        m = Ham()
+        m.d['answer'] = 42
+
+        @define
+        class Jam:
+            d: dict = Factory(dict)
+
+        n = Jam()
+        n.d['answer'] = 42
         """)
 
-        for name in ("f", "g", "h", "i", "j", "k", "l"):
+        for name in ("f", "g", "h", "i", "j", "k", "l", "m", "n"):
             should_be_unknown = next(module.getattr(name)[0].infer()).getattr("d")[0]
             self.assertIsInstance(should_be_unknown, nodes.Unknown, name)
 
