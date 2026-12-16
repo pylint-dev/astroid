@@ -49,6 +49,7 @@ def register_all_brains(manager: AstroidManager) -> None:
         brain_hashlib,
         brain_http,
         brain_hypothesis,
+        brain_inspect,
         brain_io,
         brain_mechanize,
         brain_multiprocessing,
@@ -104,6 +105,7 @@ def register_all_brains(manager: AstroidManager) -> None:
     brain_hashlib.register(manager)
     brain_http.register(manager)
     brain_hypothesis.register(manager)
+    brain_inspect.register(manager)
     brain_io.register(manager)
     brain_mechanize.register(manager)
     brain_multiprocessing.register(manager)
