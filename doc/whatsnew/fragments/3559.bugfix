@@ -2,4 +2,4 @@
 as attribute defaults in ``attrs`` classes, like ``attr.Factory`` already was.
 This fixes false positives such as ``no-member`` on ``x: list = attrs.Factory(list)``.
 
-Refs #9999
+Refs #3559
