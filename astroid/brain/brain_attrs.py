@@ -17,6 +17,8 @@ from astroid.util import safe_infer
 ATTRIB_NAMES = frozenset(
     (
         "attr.Factory",
+        "attrs.Factory",
+        "Factory",
         "attr.ib",
         "attrib",
         "attr.attrib",
