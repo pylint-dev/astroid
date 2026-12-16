@@ -13,6 +13,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import xml
 from collections.abc import Iterator
 from pathlib import Path
