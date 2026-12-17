@@ -10,6 +10,7 @@ PY313 = sys.version_info[:2] == (3, 13)
 PY313_PLUS = sys.version_info >= (3, 13)
 PY314_PLUS = sys.version_info >= (3, 14)
 PY315_PLUS = sys.version_info >= (3, 15)
+PY316_PLUS = sys.version_info >= (3, 16)
 
 WIN32 = sys.platform == "win32"
 

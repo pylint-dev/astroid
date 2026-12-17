@@ -39,6 +39,15 @@ def test_infer_typevar_name_injection() -> None:
     assert inferred.bases == []
 
 
+def test_infer_anystr() -> None:
+    """``AnyStr`` is no longer in the namespace of ``typing`` from Python 3.16."""
+    for code in ("from typing import AnyStr\nAnyStr", "import typing\ntyping.AnyStr"):
+        inferred = builder.extract_node(code).inferred()
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], nodes.ClassDef)
+        assert inferred[0].name == "AnyStr"
+
+
 @pytest.mark.skipif(not PY312_PLUS, reason="The type statement was added in 3.12")
 def test_type_alias_name_is_typealiastype() -> None:
     """The name bound by a ``type`` statement is a ``TypeAliasType``, not the value.
