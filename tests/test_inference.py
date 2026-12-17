@@ -4967,6 +4967,18 @@ class BoolOpTest(unittest.TestCase):
             inferred = next(node.infer())
             self.assertEqual(inferred, util.Uninferable)
 
+    def test_unknown_truthiness(self) -> None:
+        ast_nodes = extract_node("""
+        from unknown import unknown
+        class Ambiguous:
+            def __bool__(self):
+                return unknown
+        Ambiguous() and 0 #@
+        Ambiguous() or 0 #@
+        """)
+        for node in ast_nodes:
+            self.assertEqual(node.inferred(), [util.Uninferable])
+
     def test_other_nodes(self) -> None:
         ast_nodes = extract_node("""
         def test(): pass
