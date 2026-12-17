@@ -1,0 +1,5 @@
+Treat annotated class attributes of ``@attr.s(auto_attribs=True)`` classes as
+instance attributes, so a callable default is no longer seen as a bound method.
+
+Refs #9996
+Closes pylint-dev/pylint#3801
