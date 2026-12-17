@@ -77,6 +77,26 @@ def _is_attrs_factory(node: nodes.NodeNG) -> bool:
     )
 
 
+def _is_auto_attribs_keyword(keyword: nodes.Keyword) -> bool:
+    return (
+        keyword.arg == "auto_attribs"
+        and isinstance(keyword.value, nodes.Const)
+        and keyword.value.value is True
+    )
+
+
+def is_decorated_with_auto_attribs(node: nodes.ClassDef) -> bool:
+    """Return whether an attrs decorator of ``node`` is called with ``auto_attribs=True``."""
+    for decorator in node.decorators.nodes:
+        if not isinstance(decorator, nodes.Call):
+            continue
+        if decorator.func.as_string() not in ATTRS_NAMES:
+            continue
+        if any(_is_auto_attribs_keyword(keyword) for keyword in decorator.keywords):
+            return True
+    return False
+
+
 def attr_attributes_transform(node: nodes.ClassDef) -> None:
     """Given that the ClassNode has an attr decorator,
     rewrite class attributes as instance attributes
@@ -86,6 +106,8 @@ def attr_attributes_transform(node: nodes.ClassDef) -> None:
     node.locals["__attrs_attrs__"] = [nodes.Unknown(parent=node)]
 
     use_bare_annotations = is_decorated_with_attrs(node, NEW_ATTRS_NAMES)
+    # auto_attribs=True only turns annotated names into fields
+    use_annotated_only = is_decorated_with_auto_attribs(node)
     for cdef_body_node in node.body:
         if not isinstance(cdef_body_node, (nodes.Assign, nodes.AnnAssign)):
             continue
@@ -93,7 +115,10 @@ def attr_attributes_transform(node: nodes.ClassDef) -> None:
             func = cdef_body_node.value.func
             if func.as_string() not in ATTRIB_NAMES and not _is_attrs_factory(func):
                 continue
-        elif not use_bare_annotations:
+        elif not (
+            use_bare_annotations
+            or (use_annotated_only and isinstance(cdef_body_node, nodes.AnnAssign))
+        ):
             continue
 
         # Skip attributes that are explicitly annotated as class variables
