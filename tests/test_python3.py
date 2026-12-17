@@ -9,7 +9,7 @@ import pytest
 
 from astroid import exceptions, nodes
 from astroid.builder import AstroidBuilder, extract_node
-from astroid.const import PY315_PLUS
+from astroid.const import PY315_PLUS, PY316_PLUS
 from astroid.manager import AstroidManager
 
 
@@ -230,6 +230,31 @@ class Python3TC(unittest.TestCase):
         keys = [key for (key, _) in node.items]
         self.assertIsInstance(keys[0], nodes.Const)
         self.assertIsInstance(keys[1], nodes.DictUnpack)
+
+    @pytest.mark.skipif(
+        not PY316_PLUS, reason="PEP 824 None-coalescing operator, new in 3.16"
+    )
+    def test_none_coalescing(self) -> None:
+        node = extract_node("a ?? b ?? c")
+        self.assertIsInstance(node, nodes.BoolOp)
+        self.assertEqual(node.op, "??")
+        self.assertEqual([value.name for value in node.values], ["a", "b", "c"])
+
+    @pytest.mark.skipif(
+        not PY316_PLUS, reason="PEP 824 None-coalescing operator, new in 3.16"
+    )
+    def test_none_coalescing_as_string(self) -> None:
+        for code in (
+            "a ?? b ?? c",
+            "a or b ?? c",
+            "(a ?? b) or c",
+            "(a ?? b) and c",
+            "not (a ?? b)",
+            "a ?? b if c else d",
+            "a ?? (b if c else d)",
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(extract_node(code).as_string(), code)
 
     def test_nested_unpacking_in_dicts(self) -> None:
         code = "{'x': 1, **{'y': 2, **{'z': 3}}}"

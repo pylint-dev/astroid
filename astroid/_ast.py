@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import ast
+import sys
 from typing import Final, NamedTuple
 
 from astroid.const import Context
@@ -48,6 +49,8 @@ BOOL_OP_CLASSES: Final[dict[type[ast.boolop], str]] = {
     ast.And: "and",
     ast.Or: "or",
 }
+if sys.version_info >= (3, 16):
+    BOOL_OP_CLASSES[ast.Coalesce] = "??"
 
 CMP_OP_CLASSES: Final[dict[type[ast.cmpop], str]] = {
     ast.Eq: "==",
