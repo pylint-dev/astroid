@@ -588,9 +588,7 @@ class IsStdLibPathTest(unittest.TestCase):
     def _check(self, std: Path, ext: list[Path], path: Path) -> bool:
         with (
             unittest.mock.patch.object(modutils, "STD_LIB_DIRS", {str(std)}),
-            unittest.mock.patch.object(
-                modutils, "EXT_LIB_DIRS", {str(e) for e in ext}
-            ),
+            unittest.mock.patch.object(modutils, "EXT_LIB_DIRS", {str(e) for e in ext}),
         ):
             return modutils.is_stdlib_path(str(path))
 
