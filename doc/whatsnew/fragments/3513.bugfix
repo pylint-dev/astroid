@@ -1,0 +1,6 @@
+Preserve alternative inferred contents for ``list()``, ``tuple()``, ``set()``
+and ``frozenset()`` when their argument is a function call, instead of using
+only the first possible return value.
+
+Refs #3513
+Refs pylint-dev/pylint#11910
