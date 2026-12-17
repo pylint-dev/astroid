@@ -1077,6 +1077,18 @@ class PropertyModel(ObjectModel):
         return property_accessor
 
     @property
+    def attr_fdel(self):
+        """``fdel`` is ``None`` unless a deleter was defined."""
+        func = self._instance
+        suffix = f"{func.function.name}.deleter"
+        for node in func.parent.body:
+            if isinstance(node, (nodes.FunctionDef, nodes.AsyncFunctionDef)):
+                for dec_name in node.decoratornames():
+                    if dec_name.endswith(suffix):
+                        return node
+        return nodes.Const(None)
+
+    @property
     def attr_setter(self):
         return self._init_function("setter")
 
