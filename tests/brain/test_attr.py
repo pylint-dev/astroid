@@ -210,6 +210,58 @@ class AttrsTest(unittest.TestCase):
         with self.assertRaises(exceptions.AttributeInferenceError):
             next(astroid.extract_node(code).infer()).getattr("bar")
 
+    def test_attr_s_with_auto_attribs_and_only_annotation_works(self) -> None:
+        for decorator in ("attr.s", "attr.attributes"):
+            code = f"""
+            from typing import Callable
+            import attr
+
+            def function(value):
+                return value
+
+            @{decorator}(auto_attribs=True, frozen=True)
+            class Foo:
+                bar: int
+                baz: str = "hello"
+                outsourced: Callable = function
+                not_a_field = function
+            Foo(1)
+            """
+            with self.subTest(decorator=decorator):
+                klass = next(astroid.extract_node(code).infer())
+                for attr_name in ("bar", "baz", "outsourced"):
+                    should_be_unknown = klass.getattr(attr_name)[0]
+                    self.assertIsInstance(should_be_unknown, nodes.Unknown)
+                self.assertIsInstance(klass.getattr("not_a_field")[0], nodes.AssignName)
+
+    def test_auto_attribs_needs_true_on_an_attrs_decorator(self) -> None:
+        cases = {
+            "auto_attribs=False": """
+                import attr
+
+                @attr.s(auto_attribs=False)
+                class Foo:
+                    bar: int = 1
+                Foo()
+                """,
+            "non-attrs decorator": """
+                import attr
+
+                def register(**kwargs):
+                    return lambda cls: cls
+
+                @register(auto_attribs=True)
+                @attr.s
+                class Foo:
+                    bar: int = 1
+                Foo()
+                """,
+        }
+        for name, code in cases.items():
+            with self.subTest(name=name):
+                attribute = next(astroid.extract_node(code).infer()).getattr("bar")[0]
+                self.assertIsInstance(attribute, nodes.AssignName)
+
     def test_attrs_with_only_annotation_works(self) -> None:
         code = """
         import attrs
