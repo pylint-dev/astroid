@@ -811,7 +811,9 @@ class Arguments(
         if self.defaults:
             args = self.args or []
             positional_or_keyword_defaults = self.defaults[-len(args) :]
-            positional_only_defaults = self.defaults[: len(self.defaults) - len(args)]
+            positional_only_defaults = self.defaults[
+                : max(0, len(self.defaults) - len(args))
+            ]
 
         if self.posonlyargs:
             result.append(
@@ -871,14 +873,20 @@ class Arguments(
         if self.defaults:
             args = self.args or []
             positional_or_keyword_defaults = self.defaults[-len(args) :]
-            positional_only_defaults = self.defaults[: len(self.defaults) - len(args)]
+            positional_only_defaults = self.defaults[
+                : max(0, len(self.defaults) - len(args))
+            ]
 
+        # The defaults belong to the last positional-only arguments.
+        posonly_defaults_offset = len(self.posonlyargs) - len(positional_only_defaults)
         for index, posonly in enumerate(self.posonlyargs):
             annotation, default = self.posonlyargs_annotations[index], None
             if annotation is not None:
                 annotation = annotation.as_string()
-            if positional_only_defaults:
-                default = positional_only_defaults[index].as_string()
+            if index >= posonly_defaults_offset:
+                default = positional_only_defaults[
+                    index - posonly_defaults_offset
+                ].as_string()
             pos_only[posonly.name] = (annotation, default)
 
         for index, arg in enumerate(self.args):
