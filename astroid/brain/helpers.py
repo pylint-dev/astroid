@@ -66,6 +66,7 @@ def register_all_brains(manager: AstroidManager) -> None:
         brain_numpy_random_mtrand,
         brain_pathlib,
         brain_pkg_resources,
+        brain_plistlib,
         brain_pytest,
         brain_qt,
         brain_random,
@@ -121,6 +122,7 @@ def register_all_brains(manager: AstroidManager) -> None:
     brain_numpy_core_numeric.register(manager)
     brain_pathlib.register(manager)
     brain_pkg_resources.register(manager)
+    brain_plistlib.register(manager)
     brain_pytest.register(manager)
     brain_qt.register(manager)
     brain_random.register(manager)
