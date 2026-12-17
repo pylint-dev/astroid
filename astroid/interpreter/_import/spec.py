@@ -319,7 +319,13 @@ class PathSpecFinder(Finder):
         if spec is not None:
             is_namespace_pkg = spec.origin is None
             location = spec.origin if not is_namespace_pkg else None
-            module_type = ModuleType.PY_NAMESPACE if is_namespace_pkg else None
+            module_type = None
+            if is_namespace_pkg:
+                module_type = ModuleType.PY_NAMESPACE
+            elif isinstance(spec.loader, importlib.machinery.ExtensionFileLoader):
+                # A package whose ``__init__`` is an extension module, such as
+                # ``math`` on Python 3.16.
+                module_type = ModuleType.C_EXTENSION
             return ModuleSpec(
                 name=spec.name,
                 location=location,
@@ -332,7 +338,7 @@ class PathSpecFinder(Finder):
     def contribute_to_path(
         self, spec: ModuleSpec, processed: list[str]
     ) -> Sequence[str] | None:
-        if spec.type == ModuleType.PY_NAMESPACE:
+        if spec.type in {ModuleType.PY_NAMESPACE, ModuleType.C_EXTENSION}:
             return spec.submodule_search_locations
         return None
 
