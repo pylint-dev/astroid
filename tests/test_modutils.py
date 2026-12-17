@@ -585,6 +585,50 @@ class IsStdLibPathTest(unittest.TestCase):
                 ):
                     assert not modutils.is_stdlib_path(str(planted))
 
+    def _check(self, std: Path, ext: list[Path], path: Path) -> bool:
+        with (
+            unittest.mock.patch.object(modutils, "STD_LIB_DIRS", {str(std)}),
+            unittest.mock.patch.object(
+                modutils, "EXT_LIB_DIRS", {str(e) for e in ext}
+            ),
+        ):
+            return modutils.is_stdlib_path(str(path))
+
+    def test_stdlib_dir_alias_file_given_by_real_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real = root / "Cellar" / "lib" / "python3.13"
+            (real / "lib-dynload").mkdir(parents=True)
+            alias = root / "opt"
+            self._symlink(root / "Cellar", alias)
+            target = real / "lib-dynload" / "math.so"
+            target.write_bytes(b"")
+            assert self._check(alias / "lib" / "python3.13", [], target)
+
+    def test_site_packages_entry_symlinked_out_of_stdlib(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            std = root / "lib" / "python3.13"
+            (std / "site-packages").mkdir(parents=True)
+            proj = root / "proj"
+            proj.mkdir()
+            (proj / "colorsys.so").write_bytes(b"")
+            link = std / "site-packages" / "colorsys.so"
+            self._symlink(proj / "colorsys.so", link)
+            assert not self._check(std, [std / "site-packages"], link)
+
+    def test_stdlib_entry_symlinked_into_site_packages(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            std = root / "lib" / "python3.13"
+            std.mkdir(parents=True)
+            sp = root / "local" / "site-packages"
+            sp.mkdir(parents=True)
+            (sp / "colorsys.so").write_bytes(b"")
+            link = std / "colorsys.so"
+            self._symlink(sp / "colorsys.so", link)
+            assert not self._check(std, [sp], link)
+
 
 class ModuleInPathTest(resources.SysPathSetup, unittest.TestCase):
     """
