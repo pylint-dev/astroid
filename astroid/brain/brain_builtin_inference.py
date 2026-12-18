@@ -1231,7 +1231,9 @@ def _infer_const_str_bytes_method(
         raise UseInferenceDefault
     if any(isinstance(argument, nodes.Starred) for argument in node.args):
         raise UseInferenceDefault
-    arguments = [_const_method_argument(argument, context) for argument in node.args]
+    argument_values = [
+        _const_method_argument(argument, context) for argument in node.args
+    ]
     keyword_arguments: dict[str, object] = {}
     for keyword in node.keywords:
         if method not in {"decode", "encode"} or keyword.arg is None:
@@ -1243,26 +1245,34 @@ def _infer_const_str_bytes_method(
     # need a bound checked before the call.
     if (
         method in {"center", "expandtabs", "ljust", "rjust", "zfill"}
-        and arguments
-        and isinstance(arguments[0], int)
-        and arguments[0] > _MAX_INFERABLE_STR_LEN
+        and argument_values
+        and isinstance(argument_values[0], int)
+        and argument_values[0] > _MAX_INFERABLE_STR_LEN
     ):
         raise UseInferenceDefault
-    if method == "join" and arguments and isinstance(arguments[0], (list, tuple)):
+    if (
+        method == "join"
+        and argument_values
+        and isinstance(argument_values[0], (list, tuple))
+    ):
         joined_length = sum(
-            len(value) for value in arguments[0] if isinstance(value, (str, bytes))
+            len(value)
+            for value in argument_values[0]
+            if isinstance(value, (str, bytes))
         )
         if joined_length > _MAX_INFERABLE_STR_LEN:
             raise UseInferenceDefault
     if (
         method == "replace"
-        and len(arguments) >= 2
-        and isinstance(arguments[1], (str, bytes))
-        and len(receiver.value) * len(arguments[1]) > _MAX_INFERABLE_STR_LEN
+        and len(argument_values) >= 2
+        and isinstance(argument_values[1], (str, bytes))
+        and len(receiver.value) * len(argument_values[1]) > _MAX_INFERABLE_STR_LEN
     ):
         raise UseInferenceDefault
     try:
-        result = getattr(receiver.value, method)(*arguments, **keyword_arguments)
+        result = getattr(receiver.value, method)(
+            *argument_values, **keyword_arguments
+        )
     except (AttributeError, LookupError, OverflowError, TypeError, ValueError):
         # AttributeError: the method does not exist on this type, e.g.
         # ``str.decode`` or ``bytes.casefold``.
