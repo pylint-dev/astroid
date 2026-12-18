@@ -1270,9 +1270,7 @@ def _infer_const_str_bytes_method(
     ):
         raise UseInferenceDefault
     try:
-        result = getattr(receiver.value, method)(
-            *argument_values, **keyword_arguments
-        )
+        result = getattr(receiver.value, method)(*argument_values, **keyword_arguments)
     except (AttributeError, LookupError, OverflowError, TypeError, ValueError):
         # AttributeError: the method does not exist on this type, e.g.
         # ``str.decode`` or ``bytes.casefold``.
