@@ -2515,6 +2515,29 @@ class ClassDef(
             if isinstance(statement, (node_classes.Return, node_classes.Raise)):
                 break
             match statement:
+                case node_classes.If(
+                    test=node_classes.Call(
+                        func=node_classes.Attribute(
+                            expr=node_classes.Name() as param,
+                            attrname=("startswith" | "endswith") as predicate,
+                        ),
+                        args=[node_classes.Const(value=str() as text)],
+                        keywords=[],
+                    ),
+                    body=[node_classes.Return(value=None)],
+                ) if (
+                    # Earlier statements may already have replaced the attribute.
+                    statement is hook.body[0]
+                    and param.name == name_parameter.name
+                    # Double-leading underscores may be mangled at class creation.
+                    and not name.startswith("__")
+                    and (
+                        name.startswith(text)
+                        if predicate == "startswith"
+                        else name.endswith(text)
+                    )
+                ):
+                    break
                 case node_classes.Expr(
                     value=node_classes.Call(
                         func=setter,

@@ -2652,6 +2652,22 @@ def test_class_attribute_inference_with_set_name() -> None:
             "    py.setattr(owner, name, lambda instance: name)",
             True,
         ),
+        (
+            "def __set_name__(self, owner, name):\n"
+            "    if name.startswith('i'):\n"
+            "        return setattr(owner, name, lambda instance: 1)\n"
+            "    setattr(owner, name, lambda instance: 2)",
+            True,
+        ),
+        (
+            "def __set_name__(self, owner, name):\n"
+            "    if name.startswith('i'):\n"
+            "        setattr(owner, name, lambda instance: 1)\n"
+            "    if name.startswith('i'):\n"
+            "        return\n"
+            "    setattr(owner, name, lambda instance: 2)",
+            True,
+        ),
         ("def __set_name__(self, owner, name):\n    pass", False),
         (
             "def __set_name__(self, owner, name):\n    self.label = owner.__name__, name",
@@ -2722,6 +2738,8 @@ def test_class_attribute_inference_with_set_name() -> None:
         "staticmethod",
         "matching-literal",
         "qualified-builtin",
+        "return-with-side-effect",
+        "earlier-conditional-replacement",
         "no-op",
         "instance-metadata",
         "different-attribute",
@@ -2753,6 +2771,62 @@ def test_set_name_only_marks_direct_replacements(hook: str, replaced: bool) -> N
     else:
         assert isinstance(value, Instance)
         assert value._proxied is module["Descriptor"]
+
+
+@pytest.mark.parametrize(
+    ("guard", "unchanged"),
+    [
+        ("key.startswith('_')", "hidden"),
+        ("key.endswith('hidden')", "hidden"),
+        ("key.endswith('public')", "public"),
+        ("other.startswith('_')", None),
+        ("key.startswith('_', 1)", None),
+        ("key.isupper()", None),
+    ],
+)
+def test_set_name_early_return(guard: str, unchanged: str | None) -> None:
+    module = parse(f"""
+        other = "public"
+
+        class Field:
+            def __set_name__(self, owner, key):
+                if {guard}:
+                    return
+                setattr(owner, key, lambda instance: 1)
+
+        class Form:
+            _hidden = Field()
+            public = Field()
+
+        hidden = Form()._hidden
+        public = Form().public
+    """)
+    for attr in ("hidden", "public"):
+        (value,) = module[attr].infer()
+        if attr == unchanged:
+            assert isinstance(value, Instance)
+            assert value._proxied is module["Field"]
+        else:
+            assert value is util.Uninferable
+
+
+def test_set_name_does_not_assume_the_source_spelling_of_a_private_name() -> None:
+    node = extract_node("""
+        class Field:
+            def __set_name__(self, owner, name):
+                if name.startswith("__"):
+                    return
+                setattr(owner, name, lambda instance: 1)
+
+        class Form:
+            __hidden = Field()
+
+            def call(self):
+                return self.__hidden()  #@
+    """)
+    assert isinstance(node, nodes.Return)
+    assert isinstance(node.value, nodes.Call)
+    assert list(node.value.func.infer()) == [util.Uninferable]
 
 
 def test_set_name_resolves_the_closest_hook() -> None:
