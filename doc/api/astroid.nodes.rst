@@ -104,6 +104,51 @@ Extra information attached to some nodes, rather than nodes themselves.
 
    astroid.nodes.utils.Position
 
+Function annotations and type comments
+--------------------------------------
+
+The location of a type determines which node holds it.
+For a comment describing the whole signature, read
+``type_comment_args`` and ``type_comment_returns`` on the function::
+
+    >>> import astroid
+    >>> fn = astroid.parse("def show(value):  # type: (int) -> str\n    pass").body[0]
+    >>> [arg.as_string() for arg in fn.type_comment_args]
+    ['int']
+    >>> fn.type_comment_returns.as_string()
+    'str'
+
+For comments on individual parameters, read ``fn.args.type_comment_args``.
+Entries line up with ``fn.args.args``, including a ``None`` for each parameter
+without a comment. This keeps an unannotated ``self`` or ``cls`` in its
+original position::
+
+    >>> cls = astroid.parse("""
+    ... class Example:
+    ...     def show(self,
+    ...              value,  # type: int
+    ...              ):
+    ...         pass
+    ... """).body[0]
+    >>> fn = cls.body[0]
+    >>> fn.type_comment_args is None
+    True
+    >>> [(arg.name, typ.as_string() if typ else None)
+    ...  for arg, typ in zip(fn.args.args, fn.args.type_comment_args)]
+    [('self', None), ('value', 'int')]
+
+For annotations in the signature, read ``fn.args.annotations`` and
+``fn.returns``. Each annotation is an expression node, so you can inspect
+its structure or use ``as_string()`` to display it::
+
+    >>> fn = astroid.parse("def show(value: list[int]) -> str: pass").body[0]
+    >>> fn.args.annotations[0].as_string(), fn.returns.as_string()
+    ('list[int]', 'str')
+
+For positional-only and keyword-only parameters, ``fn.args`` has separate
+lists: ``posonlyargs_annotations`` and ``kwonlyargs_annotations`` for annotations,
+and ``type_comment_posonlyargs`` and ``type_comment_kwonlyargs`` for comments.
+
 Turning nodes back into code
 ----------------------------
 
