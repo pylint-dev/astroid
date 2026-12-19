@@ -1,1 +1,3 @@
 Constant ``str``/``bytes`` method calls such as ``'ABC'.lower()`` are now inferred to their actual value instead of a placeholder empty string, so ``len('abc'.upper())`` infers to ``3``.
+
+Refs #3560
