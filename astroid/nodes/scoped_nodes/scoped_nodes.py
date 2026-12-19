@@ -844,6 +844,12 @@ class ListComp(ComprehensionScope):
 
         yield from self.generators
 
+    def _infer(
+        self, context: InferenceContext | None = None
+    ) -> Generator[bases.Instance]:
+        """A list comprehension builds a ``list``, whose items are not inferred."""
+        yield builtin_lookup("list")[1][0].instantiate_class()
+
 
 def _infer_decorator_callchain(node):
     """Detect decorator call chaining and see if the end result is a

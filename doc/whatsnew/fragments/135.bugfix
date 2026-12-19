@@ -1,0 +1,6 @@
+List comprehensions are now inferred as ``list`` instances, instead of failing
+to infer. Indexing a ``list`` whose items are unknown, such as
+``list(basket)[0]``, now infers to ``Uninferable`` instead of failing.
+
+Refs #135
+Refs #1404

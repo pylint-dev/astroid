@@ -480,7 +480,6 @@ class FunctionModel(ObjectModel):
                     new_func_kwargs["filled_keywords"] = func.filled_keywords
 
                 new_func = func.__class__(**new_func_kwargs)
-                # pylint: disable=no-member
                 new_func.postinit(
                     func.args,
                     func.body,

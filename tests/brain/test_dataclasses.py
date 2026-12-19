@@ -1123,6 +1123,8 @@ def test_dataclass_non_default_argument_after_default() -> None:
 
 def test_dataclass_with_field_init_is_false() -> None:
     """When init=False it shouldn't end up in the __init__."""
+    # The defaults are compared to a list, to show which ones are expected.
+    # pylint: disable=use-implicit-booleaness-not-comparison
     first, second, second_child, third_child, third = astroid.extract_node("""
     from dataclasses import dataclass, field
 

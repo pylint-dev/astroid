@@ -447,6 +447,10 @@ class Instance(BaseInstance):
             raise InferenceError(
                 "Could not find __getitem__ for {node!r}.", node=self, context=context
             )
+        if method.args.args is None:
+            # The signature is unknown, as for ``list.__getitem__`` which is
+            # written in C, so the item is unknown too.
+            return Uninferable
         if len(method.args.arguments) != 2:  # (self, index)
             raise AstroidTypeError(
                 "__getitem__ for {node!r} does not have correct signature",
