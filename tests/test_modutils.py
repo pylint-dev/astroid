@@ -615,6 +615,23 @@ class IsStdLibPathTest(unittest.TestCase):
             self._symlink(proj / "colorsys.so", link)
             assert not self._check(std, [std / "site-packages"], link)
 
+    def test_site_packages_entry_symlinked_out_of_symlinked_stdlib(self) -> None:
+        # The stdlib directory is a symlink and its site-packages entry is
+        # itself a symlink out of the tree: resolving only the parent still
+        # shows that the entry belongs to the external directory.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real_stdlib = root / "real-stdlib"
+            (real_stdlib / "site-packages").mkdir(parents=True)
+            proj = root / "proj"
+            proj.mkdir()
+            (proj / "colorsys.so").write_bytes(b"")
+            stdlib_alias = root / "stdlib"
+            self._symlink(real_stdlib, stdlib_alias)
+            link = stdlib_alias / "site-packages" / "colorsys.so"
+            self._symlink(proj / "colorsys.so", link)
+            assert not self._check(stdlib_alias, [real_stdlib / "site-packages"], link)
+
     def test_stdlib_entry_symlinked_into_site_packages(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -118,6 +118,12 @@ def _normalize_path_no_symlinks(path: str) -> str:
     return os.path.normcase(os.path.abspath(path))
 
 
+def _normalize_path_resolving_parent(path: str) -> str:
+    """Resolve symlinks in the parent directory but keep the final component."""
+    parent, name = os.path.split(os.path.abspath(path))
+    return os.path.normcase(os.path.join(_normalize_path(parent), name))
+
+
 def _path_from_filename(filename: str, is_jython: bool = IS_JYTHON) -> str:
     if not is_jython:
         return filename
@@ -549,18 +555,27 @@ def is_stdlib_module(modname: str) -> bool:
 
 
 def _is_path_in_dirs(
-    resolved_path: str, unresolved_path: str, directories: Iterable[str]
+    resolved_path: str,
+    unresolved_path: str,
+    parent_resolved_path: str,
+    directories: Iterable[str],
 ) -> bool:
-    """Return whether either form of the path is inside one of the directories.
+    """Return whether any form of the path is inside one of the directories.
 
     A standard library directory can itself be a symlink, and a file below it
     can resolve to a different tree, so the resolved and unresolved paths may
-    not share a prefix. Check both forms.
+    not share a prefix. A symlinked file directly below a symlinked directory
+    can also miss both forms, so check the path with only its parent resolved
+    as well.
     """
     for directory in directories:
-        if resolved_path.startswith(_cache_normalize_path(directory) + os.sep):
-            return True
-        if unresolved_path.startswith(_normalize_path_no_symlinks(directory) + os.sep):
+        resolved_dir = _cache_normalize_path(directory) + os.sep
+        unresolved_dir = _normalize_path_no_symlinks(directory) + os.sep
+        if (
+            resolved_path.startswith(resolved_dir)
+            or parent_resolved_path.startswith(resolved_dir)
+            or unresolved_path.startswith(unresolved_dir)
+        ):
             return True
     return False
 
@@ -573,9 +588,14 @@ def is_stdlib_path(filename: str) -> bool:
     """
     resolved_path = _normalize_path(filename)
     unresolved_path = _normalize_path_no_symlinks(filename)
-    if _is_path_in_dirs(resolved_path, unresolved_path, EXT_LIB_DIRS):
+    parent_resolved_path = _normalize_path_resolving_parent(filename)
+    if _is_path_in_dirs(
+        resolved_path, unresolved_path, parent_resolved_path, EXT_LIB_DIRS
+    ):
         return False
-    return _is_path_in_dirs(resolved_path, unresolved_path, STD_LIB_DIRS)
+    return _is_path_in_dirs(
+        resolved_path, unresolved_path, parent_resolved_path, STD_LIB_DIRS
+    )
 
 
 def module_in_path(modname: str, path: str | Iterable[str]) -> bool:
