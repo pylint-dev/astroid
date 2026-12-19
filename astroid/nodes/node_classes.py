@@ -2514,12 +2514,7 @@ class Dict(NodeNG, Instance):
                 # mapping itself must be inferable to a Dict.
                 safe_value = self._infer_item(value, context)
                 values = self._update_with_replacement(
-                    values,
-                    {
-                        cast("SuccessfulInferenceResult", key): cast(
-                            "SuccessfulInferenceResult", safe_value
-                        )
-                    },
+                    values, {key: cast("SuccessfulInferenceResult", safe_value)}
                 )
         return values
 
