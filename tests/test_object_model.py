@@ -4,6 +4,7 @@
 
 import unittest
 import xml
+from unittest.mock import patch
 
 import pytest
 
@@ -829,10 +830,14 @@ class ExceptionModelTest(unittest.TestCase):
            err.errno #@
         """)
         expected_values = ["", "", 0]
-        for node, value in zip(ast_nodes, expected_values):
-            inferred = next(node.infer())
-            assert isinstance(inferred, nodes.Const)
-            assert inferred.value == value
+        # Modules built by other tests may set these attributes on an OSError, as
+        # ``os`` does from Python 3.16, which takes precedence over the model.
+        os_error = next(builder.extract_node("OSError").infer())
+        with patch.dict(os_error.instance_attrs, clear=True):
+            for node, value in zip(ast_nodes, expected_values):
+                inferred = next(node.infer())
+                assert isinstance(inferred, nodes.Const)
+                assert inferred.value == value
 
     @staticmethod
     def test_traceback_frame_attribute() -> None:
