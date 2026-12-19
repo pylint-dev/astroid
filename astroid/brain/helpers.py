@@ -75,6 +75,7 @@ def register_all_brains(manager: AstroidManager) -> None:
         brain_scipy_signal,
         brain_signal,
         brain_six,
+        brain_socket,
         brain_sqlalchemy,
         brain_ssl,
         brain_statistics,
@@ -130,6 +131,7 @@ def register_all_brains(manager: AstroidManager) -> None:
     brain_scipy_signal.register(manager)
     brain_signal.register(manager)
     brain_six.register(manager)
+    brain_socket.register(manager)
     brain_sqlalchemy.register(manager)
     brain_ssl.register(manager)
     brain_statistics.register(manager)
