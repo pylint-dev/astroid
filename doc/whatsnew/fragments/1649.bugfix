@@ -1,3 +1,0 @@
-Fix ``Dict`` inference with a ``**`` unpacking raising ``InferenceError`` when a plain value could not be inferred, or had several possible results, even though the same dict without the unpacking inferred fine. Such a value is now kept as written, so ``{**b, B(): unknown}`` infers like ``{B(): unknown}`` does. A plain key that cannot be inferred still makes the dict uninferable, because it could replace any item from the unpacked mapping.
-
-Refs #1649
