@@ -1630,3 +1630,90 @@ def test_property_default_huge_int_does_not_crash() -> None:
     assert len(inferred) == 1
     assert isinstance(inferred[0], bases.Instance)
     assert inferred[0].name == "A"
+
+
+def test_dataclass_redefined_field_changes_kind() -> None:
+    """Test that a field which is redefined in a subclass can change from positional to
+    keyword-only and back, and that it keeps its position, annotation and default.
+    """
+    kw_only, kw_only_field, positional, positional_field, grandchild = (
+        astroid.extract_node("""
+    from dataclasses import dataclass, field
+
+    @dataclass
+    class Base:
+        a: int
+        b: int
+        c: int = 0
+
+    @dataclass(kw_only=True)
+    class KwOnly(Base):
+        b: str = "b"
+
+    @dataclass
+    class KwOnlyField(Base):
+        b: str = field(kw_only=True)
+
+    @dataclass(kw_only=True)
+    class KwOnlyBase:
+        a: int
+        b: int
+        c: int
+
+    @dataclass
+    class Positional(KwOnlyBase):
+        c: str = "c"
+        a: str
+
+    @dataclass(kw_only=True)
+    class PositionalField(Base):
+        b: str = field(kw_only=False)
+
+    @dataclass
+    class Grandchild(KwOnly):
+        d: int = 1
+
+    KwOnly.__init__  #@
+    KwOnlyField.__init__  #@
+    Positional.__init__  #@
+    PositionalField.__init__  #@
+    Grandchild.__init__  #@
+    """)
+    )
+    expected = {
+        kw_only: "self, a: int, c: int = 0, *, b: str = 'b'",
+        kw_only_field: "self, a: int, c: int = 0, *, b: str",
+        positional: "self, a: str, c: str = 'c', *, b: int",
+        positional_field: "self, a: int, b: str, c: int = 0",
+        grandchild: "self, a: int, c: int = 0, d: int = 1, *, b: str = 'b'",
+    }
+    for node, arguments in expected.items():
+        assert next(node.infer()).args.as_string() == arguments
+
+
+def test_dataclass_redefined_field_in_multiple_bases() -> None:
+    """Test that the last base in the MRO decides whether a field is keyword-only."""
+    node = astroid.extract_node("""
+    from dataclasses import dataclass
+
+    @dataclass
+    class A:
+        x: int
+        y: int
+
+    @dataclass(kw_only=True)
+    class B(A):
+        x: int
+
+    @dataclass
+    class C(A):
+        z: int
+
+    @dataclass
+    class D(B, C):
+        pass
+
+    D.__init__  #@
+    """)
+    init = next(node.infer())
+    assert init.args.as_string() == "self, y: int, z: int, *, x: int"
