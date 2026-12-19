@@ -2469,6 +2469,65 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         for node, final_value in zip(ast, final_values):
             assert node.targets[0].inferred()[0].as_string() == final_value
 
+    def test_dict_inference_ambiguous_value_with_unpack(self) -> None:
+        """A value with several possible results does not make the whole dict fail.
+
+        The key is still inferred, and the value is kept as written so a
+        lookup gives every possible result.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/1649
+        """
+        assign, lookup = extract_node("""
+        import random
+
+        fruit = "apple" if random.random() else "banana"
+        basket = {"cherry": 1}
+        snack = {**basket, "fav" + "orite": fruit} #@
+        snack["favorite"] #@
+        """)
+        inferred = assign.targets[0].inferred()[0]
+        assert isinstance(inferred, nodes.Dict)
+        assert [key.as_string() for key, _ in inferred.items] == [
+            "'cherry'",
+            "'favorite'",
+        ]
+        assert isinstance(inferred.items[1][1], nodes.Name)
+        assert {value.value for value in lookup.inferred()} == {"apple", "banana"}
+
+    def test_dict_inference_uninferable_item_with_unpack(self) -> None:
+        """An uninferable value does not make the whole dict fail.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/1649
+        """
+        code = """
+        class B:
+            ...
+
+        b = {}
+        d = {**b, B(): unknown} #@
+        """
+        node = extract_node(code)
+        inferred = node.targets[0].inferred()[0]
+        assert isinstance(inferred, nodes.Dict)
+        [(key, value)] = inferred.items
+        assert isinstance(key, Instance)
+        assert isinstance(value, nodes.Name)
+
+    def test_dict_inference_uninferable_key_with_unpack(self) -> None:
+        """An uninferable key next to a DictUnpack stays uninferable.
+
+        The unknown key may replace any item from the unpacked
+        mapping, so lookups must not return an earlier item as if
+        it were the only answer.
+        """
+        node = extract_node("""
+        DEFAULTS = {"callback": 0}
+        def configure(key, value):
+            options = {**DEFAULTS, key: value}
+            options["callback"]  #@
+        """)
+        assert node.inferred() == [Uninferable]
+
     def test_dict_invalid_args(self) -> None:
         invalid_values = ["dict(*1)", "dict(**lala)", "dict(**[])"]
         for invalid in invalid_values:
