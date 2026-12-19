@@ -2382,12 +2382,23 @@ class ClassDef(
 
         :raises AttributeInferenceError: If the attribute cannot be inferred.
         """
+        return self._getattr(
+            name, context, class_context, self.ancestors(context=context)
+        )
+
+    def _getattr(
+        self,
+        name: str,
+        context: InferenceContext | None,
+        class_context: bool,
+        ancestors: Iterable[ClassDef],
+    ) -> list[InferenceResult]:
         if not name:
             raise AttributeInferenceError(target=self, attribute=name, context=context)
 
         # don't modify the list in self.locals!
         values: list[InferenceResult] = list(self.locals.get(name, []))
-        for classnode in self.ancestors(recurs=True, context=context):
+        for classnode in ancestors:
             values += classnode.locals.get(name, [])
 
         if name in self.special_attributes and class_context and not values:
@@ -2457,6 +2468,82 @@ class ClassDef(
                 yield attr
             else:
                 yield bases.BoundMethod(attr, self)
+
+    def _set_name_replaces_attribute(
+        self, name: str, context: InferenceContext, ancestors: tuple[ClassDef, ...]
+    ) -> bool:
+        """Recognize a direct setattr call on the owner and the bound name."""
+        hooks = self.locals.get("__set_name__")
+        if hooks is None:
+            inherited = [
+                ancestor for ancestor in ancestors if "__set_name__" in ancestor.locals
+            ]
+            if not inherited:
+                return False
+            defining_class = (
+                inherited[0]
+                if len(inherited) == 1
+                else next(self.local_attr_ancestors("__set_name__", context), self)
+            )
+            hooks = defining_class.locals.get("__set_name__", [])
+        if len(hooks) != 1:
+            return False
+        (hook,) = hooks
+        if not isinstance(hook, FunctionDef) or isinstance(hook, AsyncFunctionDef):
+            return False
+        if hook.is_generator():
+            return False
+
+        builtin_module = AstroidManager().builtins_module
+        if hook.decorators is not None and (
+            len(hook.decorators.nodes) != 1
+            or util.safe_infer(hook.decorators.nodes[0], context=context)
+            not in (builtin_module["staticmethod"], builtin_module["classmethod"])
+        ):
+            return False
+
+        hook_type = hook.type
+        offset = 0 if hook_type == "staticmethod" else 1
+        parameters = hook.args.posonlyargs + (hook.args.args or [])
+        owner_and_name = parameters[offset : offset + 2]
+        if len(owner_and_name) != 2:
+            return False
+        owner_parameter, name_parameter = owner_and_name
+
+        replaced = False
+        for statement in hook.body:
+            if isinstance(statement, (node_classes.Return, node_classes.Raise)):
+                break
+            match statement:
+                case node_classes.Expr(
+                    value=node_classes.Call(
+                        func=setter,
+                        args=[node_classes.Name() as owner, attribute, replacement],
+                    )
+                ):
+                    if owner.lookup(owner.name)[1] != [owner_parameter]:
+                        continue
+                    if isinstance(attribute, node_classes.Name):
+                        matches_name = attribute.lookup(attribute.name)[1] == [
+                            name_parameter
+                        ]
+                    else:
+                        matches_name = (
+                            isinstance(attribute, node_classes.Const)
+                            and attribute.value == name
+                        )
+                    if (
+                        not matches_name
+                        or util.safe_infer(setter, context=context)
+                        is not builtin_module["setattr"]
+                    ):
+                        continue
+                    replaced = (
+                        hook_type != "method"
+                        or not isinstance(replacement, node_classes.Name)
+                        or replacement.lookup(replacement.name)[1] != [parameters[0]]
+                    )
+        return replaced
 
     def igetattr(
         self,
@@ -2535,14 +2622,46 @@ class ClassDef(
                 ]
 
             for inferred in bases._infer_stmts(attributes, context, frame=self):
-                # yield Uninferable object instead of descriptors when necessary
+                # Yield Uninferable when a descriptor can change the value.
                 if not isinstance(inferred, node_classes.Const) and isinstance(
                     inferred, bases.Instance
                 ):
+                    descriptor_type = inferred._proxied
+                    # The hook and descriptor lookups can share inferred bases.
+                    ancestors = (
+                        tuple(descriptor_type.ancestors(context=context))
+                        if descriptor_type.bases
+                        else None
+                    )
                     try:
-                        inferred._proxied.getattr("__get__", context)
+                        descriptor_type._getattr(
+                            "__get__",
+                            context,
+                            True,
+                            (
+                                descriptor_type.ancestors(context=context)
+                                if ancestors is None
+                                else ancestors
+                            ),
+                        )
                     except AttributeInferenceError:
-                        yield inferred
+                        # Attributes assigned to an existing class do not run __set_name__.
+                        if (
+                            (
+                                descriptor_type.bases
+                                or "__set_name__" in descriptor_type.locals
+                            )
+                            and all(
+                                isinstance(attr, node_classes.AssignName)
+                                for attr in attributes
+                            )
+                            and descriptor_type._set_name_replaces_attribute(
+                                name, context, ancestors or ()
+                            )
+                        ):
+                            yield util.Uninferable
+                        else:
+                            yield inferred
                     else:
                         yield util.Uninferable
                 elif isinstance(inferred, objects.Property):
