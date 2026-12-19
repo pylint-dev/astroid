@@ -726,7 +726,7 @@ def infer_instance_from_annotation(
         yield util.Uninferable
         return
     klass_root = klass.root()
-    if klass_root.name in {"typing", "_collections_abc"} or (
+    if klass_root.name in {"typing", "_collections_abc", "collections.abc"} or (
         # Distinguish synthetic typing modules from unnamed user modules
         not klass_root.name
         and klass_root is not node.root()

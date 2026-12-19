@@ -7,23 +7,100 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from astroid.exceptions import InferenceError
+from astroid.builder import AstroidBuilder
+from astroid.exceptions import AstroidBuildingError, InferenceError
 from astroid.manager import AstroidManager
+from astroid.nodes import Assign, Const, List, Tuple
 from astroid.nodes.scoped_nodes import Module
 
 if TYPE_CHECKING:
     from astroid.nodes.node_ng import NodeNG
 
 
+def build_extension_from_private_module(private_name: str) -> Module:
+    """Build a module extender extension from a private module's definitions.
+
+    Some public modules (``datetime``, ``collections.abc``, ``decimal``) are
+    implemented by a private Python module (``_pydatetime``,
+    ``_collections_abc``, ``_pydecimal``). Building the extension with a
+    star import (``from _pydatetime import *``) leaves ``ImportFrom``
+    bindings in the public module, so inference follows them into the
+    private module and ``qname()`` leaks the private name (for example
+    ``_pydatetime.datetime.utcnow``).
+
+    Instead, reuse the manager-cached private module's own definition
+    objects so the extension holds the real definitions;
+    ``register_module_extender`` then reparents them into the public module
+    and ``qname()`` reports the public name. Reusing the cached objects
+    (rather than parsing a second copy) keeps a single identity for each
+    definition: inference through the private module and through the
+    public module returns the same node, which also matters on Python
+    3.13+, where ``collections.abc`` is an alias of ``_collections_abc``
+    and inference reaches the definitions through the private module.
+    Locals are pruned to the private module's ``__all__`` plus
+    underscore-prefixed names, so helpers used by method bodies stay
+    resolvable after reparenting while unrelated imports do not leak into
+    the public namespace.
+
+    Falls back to the star-import build when the private module has no
+    Python source available.
+    """
+    manager = AstroidManager()
+    try:
+        private_module = manager.ast_from_module_name(private_name)
+    except AstroidBuildingError:
+        private_module = None
+    if private_module is None or not private_module.pure_python:
+        return AstroidBuilder(manager).string_build(f"from {private_name} import *")
+    public_names: set[str] = set()
+    for stmt in private_module.body:
+        if not isinstance(stmt, Assign):
+            continue
+        for target in stmt.targets:
+            if getattr(target, "name", None) != "__all__":
+                continue
+            if isinstance(stmt.value, (List, Tuple)):
+                public_names.update(
+                    elt.value
+                    for elt in stmt.value.elts
+                    if isinstance(elt, Const) and isinstance(elt.value, str)
+                )
+    extension = Module(
+        name=private_name,
+        file=private_module.file,
+        package=private_module.package,
+        pure_python=True,
+    )
+    extension.locals = {
+        name: objs
+        for name, objs in private_module.locals.items()
+        if name in public_names or name.startswith("_")
+    }
+    # The definition objects keep the private module as their parent here;
+    # ``register_module_extender`` reparents them into the public module.
+    # Not reparenting yet keeps this helper side-effect free for callers
+    # that only inspect the extension.
+    return extension
+
+
 def register_module_extender(
     manager: AstroidManager, module_name: str, get_extension_mod: Callable[[], Module]
 ) -> None:
     def transform(node: Module) -> None:
+        # The transform is registered with a predicate matching
+        # ``module_name``; check again here so that calling the transform
+        # directly on an unrelated module cannot steal the extension's
+        # definitions by reparenting them into it.
+        if node.name != module_name:
+            return
         extension_module = get_extension_mod()
         for name, objs in extension_module.locals.items():
             node.locals[name] = objs
             for obj in objs:
-                if obj.parent is extension_module:
+                if obj.parent is extension_module or (
+                    isinstance(obj.parent, Module)
+                    and obj.parent.name == extension_module.name
+                ):
                     obj.parent = node
 
     manager.register_transform(Module, transform, lambda n: n.name == module_name)

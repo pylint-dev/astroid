@@ -1,0 +1,3 @@
+Fix ``qname()`` leaking private implementation module names for classes re-exported by ``datetime``, ``collections.abc`` and ``decimal``. Classes now report their public qualified names (for example ``datetime.datetime`` instead of ``_pydatetime.datetime`` and ``collections.abc.Iterable`` instead of ``_collections_abc.Iterable``).
+
+Closes #3255
