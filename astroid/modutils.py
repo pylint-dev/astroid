@@ -620,6 +620,24 @@ def cached_os_path_isfile(path: str | os.PathLike[str]) -> bool:
     return os.path.isfile(path)
 
 
+@lru_cache(maxsize=1024)
+def cached_os_listdir(path: str) -> frozenset[str]:
+    """A cached version of os.listdir that helps avoid repetitive I/O"""
+    try:
+        return frozenset(os.listdir(path or "."))
+    except OSError:
+        return frozenset()
+
+
+def name_in_directory(directory: str, name: str) -> bool:
+    """Whether ``directory`` holds an entry spelled exactly ``name``.
+
+    Like CPython's import system, it does not match a name differing only
+    by case, even on a case-insensitive filesystem such as macOS's.
+    """
+    return name in cached_os_listdir(directory)
+
+
 # internal only functions #####################################################
 
 
