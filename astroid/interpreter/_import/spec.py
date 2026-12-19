@@ -133,7 +133,7 @@ class ImportlibFinder(Finder):
         submodule_path: tuple[str, ...] | None,
     ) -> ModuleSpec | None:
         # pylint: disable-next=import-outside-toplevel
-        from astroid.modutils import cached_os_path_isfile
+        from astroid.modutils import cached_os_path_isfile, name_in_directory
 
         # Although we should be able to use `find_spec` this doesn't work on PyPy for builtins.
         # Therefore, we use the `builtin_module_nams` heuristic for these.
@@ -155,7 +155,9 @@ class ImportlibFinder(Finder):
             for suffix in suffixes:
                 package_file_name = "__init__" + suffix
                 file_path = os.path.join(package_directory, package_file_name)
-                if cached_os_path_isfile(file_path):
+                if cached_os_path_isfile(file_path) and name_in_directory(
+                    entry, modname
+                ):
                     return ModuleSpec(
                         name=modname,
                         location=package_directory,
@@ -164,7 +166,9 @@ class ImportlibFinder(Finder):
             for suffix, type_ in ImportlibFinder._SUFFIXES:
                 file_name = modname + suffix
                 file_path = os.path.join(entry, file_name)
-                if cached_os_path_isfile(file_path):
+                if cached_os_path_isfile(file_path) and name_in_directory(
+                    entry, file_name
+                ):
                     return ModuleSpec(name=modname, location=file_path, type=type_)
 
         # If the module name matches a stdlib module name, check whether this is a frozen
