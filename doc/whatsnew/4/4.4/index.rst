@@ -4,6 +4,62 @@
 
 .. towncrier release notes start
 
+What's new in astroid 4.4.2?
+----------------------------
+Release date: 2026-12-19
+
+
+Bug Fixes
+---------
+
+- The target of ``async with`` is now inferred from ``__aenter__`` instead of
+  ``__enter__``, so ``contextlib.AsyncExitStack()`` and other async context
+  managers infer correctly. Generators decorated with
+  ``contextlib.asynccontextmanager`` are now inferred in ``async with``, and
+  ``contextlib.contextmanager`` ones are no longer inferred there.
+
+  Closes #1256 (`#1256 <https://github.com/pylint-dev/astroid/issues/1256>`_)
+
+- Resolving ``distutils`` submodules no longer asks the import system where
+  ``distutils`` lives. With setuptools installed that lookup went through its
+  ``distutils`` shim, which imports ``setuptools`` through ``sys.path``, so a
+  ``setuptools`` package next to the analysed sources was executed as soon as a
+  file imported ``distutils.util``. The lookup only served virtualenv < 20, which
+  cannot create environments for the Python versions astroid supports.
+
+  Refs #1386
+  Refs pylint-dev/pylint#5645 (`#1386 <https://github.com/pylint-dev/astroid/issues/1386>`_)
+
+- Fix ``Dict`` inference with a ``**`` unpacking raising ``InferenceError`` when a plain value could not be inferred, or had several possible results, even though the same dict without the unpacking inferred fine. Such a value is now kept as written, so ``{**b, B(): unknown}`` infers like ``{B(): unknown}`` does. A plain key that cannot be inferred still makes the dict uninferable, because it could replace any item from the unpacked mapping.
+
+  Refs #1649 (`#1649 <https://github.com/pylint-dev/astroid/issues/1649>`_)
+
+- Inference of a binary operation that goes through the reflected method of a
+  constant now keeps the operands in order, so ``10 % True`` is inferred as ``0``
+  rather than ``1``, and ``() % "abc"`` is no longer inferred as ``"abc"``.
+
+  Refs #3465 (`#3465 <https://github.com/pylint-dev/astroid/issues/3465>`_)
+
+- ``numpy.generic`` now exposes ``__getitem__``, as it does at runtime.
+
+  Refs #3516
+  Closes pylint-dev/pylint#9590 (`#3516 <https://github.com/pylint-dev/astroid/issues/3516>`_)
+
+- On Python 3.13, indexing a user-defined tuple named ``parents`` no longer
+  infers a ``pathlib.Path`` instead of the tuple element.
+
+  Refs #3543 (`#3543 <https://github.com/pylint-dev/astroid/issues/3543>`_)
+
+- Module names are now matched case-sensitively, like Python's import system,
+  even on a case-insensitive filesystem such as macOS's. ``from package import Base``
+  no longer resolves the class ``Base`` to the submodule ``package/base.py``, which
+  made pylint miss ``cyclic-import`` on macOS.
+
+  Refs #3557
+  Refs pylint-dev/pylint#9168 (`#3557 <https://github.com/pylint-dev/astroid/issues/3557>`_)
+
+
+
 What's new in astroid 4.4.1?
 ----------------------------
 Release date: 2026-12-02
