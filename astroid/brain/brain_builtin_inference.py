@@ -1155,6 +1155,135 @@ def _infer_str_format_call(
     return iter([nodes.const_factory(formatted_string)])
 
 
+# ``str``/``bytes`` methods whose result is a constant when the receiver and
+# every argument are constants. The fake methods in ``STR_CLASS``/``BYTES_CLASS``
+# return a placeholder (``''``, ``b''`` or ``0``) so that the return type is
+# known, but inferring that placeholder as the actual value is wrong:
+# ``len('abc'.upper())`` inferred to ``0`` and ``'ABC'.lower() == 'abc'``
+# inferred to ``False``.
+_CONST_STR_BYTES_METHODS = frozenset(
+    {
+        "capitalize",
+        "casefold",
+        "center",
+        "count",
+        "decode",
+        "encode",
+        "endswith",
+        "expandtabs",
+        "find",
+        "index",
+        "join",
+        "ljust",
+        "lower",
+        "lstrip",
+        "removeprefix",
+        "removesuffix",
+        "replace",
+        "rfind",
+        "rindex",
+        "rjust",
+        "rstrip",
+        "startswith",
+        "strip",
+        "swapcase",
+        "title",
+        "upper",
+        "zfill",
+    }
+)
+
+
+def _is_const_str_bytes_method_call(node: nodes.Call) -> bool:
+    return (
+        isinstance(node.func, nodes.Attribute)
+        and node.func.attrname in _CONST_STR_BYTES_METHODS
+    )
+
+
+def _const_method_argument(
+    node: nodes.NodeNG, context: InferenceContext | None
+) -> object:
+    inferred = util.safe_infer(node, context)
+    if isinstance(inferred, nodes.Const):
+        return inferred.value
+    if isinstance(inferred, (nodes.List, nodes.Tuple)) and all(
+        isinstance(element, nodes.Const) for element in inferred.elts
+    ):
+        # ``join`` accepts a list or tuple of constants and
+        # ``startswith``/``endswith`` accept a tuple of constants. Passing
+        # the container through lets the real method reject the shapes it
+        # does not accept, such as a list given to ``startswith``.
+        values = [element.value for element in inferred.elts]
+        return values if isinstance(inferred, nodes.List) else tuple(values)
+    raise UseInferenceDefault
+
+
+def _infer_const_str_bytes_method(
+    node: nodes.Call, context: InferenceContext | None = None
+) -> Iterator[nodes.Const]:
+    assert isinstance(node.func, nodes.Attribute)
+    method = node.func.attrname
+    receiver = util.safe_infer(node.func.expr, context)
+    if not (
+        isinstance(receiver, nodes.Const) and isinstance(receiver.value, (str, bytes))
+    ):
+        raise UseInferenceDefault
+    if any(isinstance(argument, nodes.Starred) for argument in node.args):
+        raise UseInferenceDefault
+    argument_values = [
+        _const_method_argument(argument, context) for argument in node.args
+    ]
+    keyword_arguments: dict[str, object] = {}
+    for keyword in node.keywords:
+        if method not in {"decode", "encode"} or keyword.arg is None:
+            raise UseInferenceDefault
+        keyword_arguments[keyword.arg] = _const_method_argument(keyword.value, context)
+    # Refuse to materialize a huge result during inference, e.g.
+    # ``'a'.center(10**9)``. The receiver and arguments are already
+    # materialized constants, so only the methods that can expand them
+    # need a bound checked before the call.
+    if (
+        method in {"center", "expandtabs", "ljust", "rjust", "zfill"}
+        and argument_values
+        and isinstance(argument_values[0], int)
+        and argument_values[0] > _MAX_INFERABLE_STR_LEN
+    ):
+        raise UseInferenceDefault
+    if (
+        method == "join"
+        and argument_values
+        and isinstance(argument_values[0], (list, tuple))
+    ):
+        joined_length = sum(
+            len(value)
+            for value in argument_values[0]
+            if isinstance(value, (str, bytes))
+        )
+        if joined_length > _MAX_INFERABLE_STR_LEN:
+            raise UseInferenceDefault
+    if (
+        method == "replace"
+        and len(argument_values) >= 2
+        and isinstance(argument_values[1], (str, bytes))
+        and len(receiver.value) * len(argument_values[1]) > _MAX_INFERABLE_STR_LEN
+    ):
+        raise UseInferenceDefault
+    try:
+        result = getattr(receiver.value, method)(*argument_values, **keyword_arguments)
+    except (AttributeError, LookupError, OverflowError, TypeError, ValueError):
+        # AttributeError: the method does not exist on this type, e.g.
+        # ``str.decode`` or ``bytes.casefold``.
+        # LookupError: an unknown codec given to ``encode``/``decode``.
+        # TypeError/ValueError: an argument the method rejects, or a
+        # substring that ``index``/``rindex`` cannot find.
+        # Fall back to the placeholder fake method in each case.
+        raise UseInferenceDefault from None
+    if isinstance(result, (str, bytes)) and len(result) > _MAX_INFERABLE_STR_LEN:
+        raise UseInferenceDefault
+    return iter([nodes.Const(result)])
+
+
 # Mapping of builtin name → inference function, consumed by the single
 # dispatcher transform registered for ``nodes.Call``. One transform-list entry
 # per builtin would run its own predicate on every Call node; the dispatcher
@@ -1211,4 +1340,10 @@ def register(manager: AstroidManager) -> None:
         nodes.Call,
         inference_tip(_infer_str_format_call),
         _is_str_format_call,
+    )
+
+    manager.register_transform(
+        nodes.Call,
+        inference_tip(_infer_const_str_bytes_method),
+        _is_const_str_bytes_method_call,
     )
