@@ -1630,7 +1630,7 @@ class BoolOp(NodeNG):
     def _infer(
         self, context: InferenceContext | None = None
     ) -> Generator[InferenceResult, None, InferenceErrorInfo | None]:
-        """Infer a boolean operation (and / or / not).
+        """Infer a boolean operation (and / or / not / ??).
 
         The function will calculate the boolean operation
         for all pairs generated through inference for each component
@@ -1654,24 +1654,34 @@ class BoolOp(NodeNG):
                 yield util.Uninferable
                 continue
 
-            bool_values = [item.bool_value() for item in pair]
-            if any(isinstance(item, util.UninferableBase) for item in bool_values):
-                # Can't infer the final result, just yield Uninferable.
-                yield util.Uninferable
-                continue
+            if self.op == "??":
+                # The result is the first value that is not None, even if falsy.
+                selected = [
+                    not (isinstance(item, Const) and item.value is None)
+                    for item in pair
+                ]
+            else:
+                bool_values = [item.bool_value() for item in pair]
+                if any(isinstance(item, util.UninferableBase) for item in bool_values):
+                    # Can't infer the final result, just yield Uninferable.
+                    yield util.Uninferable
+                    continue
+                selected = [predicate(bool_value) for bool_value in bool_values]
 
             # Since the boolean operations are short circuited operations,
-            # this code yields the first value for which the predicate is True
-            # and if no value respected the predicate, then the last value will
-            # be returned (or Uninferable if there was no last value).
-            # This is conforming to the semantics of `and` and `or`:
+            # this code yields the first selected value and if no value was
+            # selected, then the last value will be returned (or Uninferable if
+            # there was no last value).
+            # This is conforming to the semantics of `and`, `or` and `??`:
             #   1 and 0 -> 1
             #   0 and 1 -> 0
             #   1 or 0 -> 1
             #   0 or 1 -> 1
+            #   0 ?? 1 -> 0
+            #   None ?? 1 -> 1
             value = util.Uninferable
-            for value, bool_value in zip(pair, bool_values):
-                if predicate(bool_value):
+            for value, is_selected in zip(pair, selected):
+                if is_selected:
                     yield value
                     break
             else:
