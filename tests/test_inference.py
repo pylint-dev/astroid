@@ -5059,6 +5059,94 @@ class BoolOpTest(unittest.TestCase):
             inferred = next(node.infer())
             self.assertEqual(inferred, util.Uninferable)
 
+    def test_truthiness_known_when_value_is_not(self) -> None:
+        """``apple and 0`` is false whatever ``apple`` is, ``apple or 1`` true."""
+        ast_nodes = extract_node("""
+        from unknown import unknown
+        class Apple:
+            def __bool__(self):
+                return unknown
+        Apple() and 0 #@
+        Apple() or 1 #@
+        unknown and [] #@
+        unknown or "banana" #@
+        0 and unknown #@
+        1 or unknown #@
+        Apple() and 1 and 0 #@
+        (Apple() and 0) or "" #@
+        (Apple() or 1) and 2 #@
+        undefined_name or 1 #@
+        """)
+        expected = [False, True, False, True, False, True, False, False, True, True]
+        for node, expected_value in zip(ast_nodes, expected):
+            assert node.bool_value() is expected_value, node.as_string()
+
+    def test_truthiness_unknown(self) -> None:
+        ast_nodes = extract_node("""
+        from unknown import unknown
+        class Apple:
+            def __bool__(self):
+                return unknown
+        Apple() and 1 #@
+        Apple() or 0 #@
+        unknown and 1 #@
+        (Apple() and 1) or 0 #@
+        """)
+        for node in ast_nodes:
+            assert node.bool_value() is util.Uninferable, node.as_string()
+
+    def test_not_uses_truthiness(self) -> None:
+        ast_nodes = extract_node("""
+        from unknown import unknown
+        class Apple:
+            def __bool__(self):
+                return unknown
+        not (Apple() and 0) #@
+        not (Apple() or 1) #@
+        not (Apple() and 1) #@
+        """)
+        expected = [[True], [False], [util.Uninferable]]
+        for node, expected_values in zip(ast_nodes, expected):
+            inferred = node.inferred()
+            assert [getattr(value, "value", value) for value in inferred] == (
+                expected_values
+            )
+
+    def test_bool_call_uses_truthiness(self) -> None:
+        ast_nodes = extract_node("""
+        from unknown import unknown
+        class Apple:
+            def __bool__(self):
+                return unknown
+        bool(Apple() and 0) #@
+        bool(Apple() or 1) #@
+        bool(Apple() and 1) #@
+        """)
+        expected = [[False], [True], [util.Uninferable]]
+        for node, expected_values in zip(ast_nodes, expected):
+            inferred = node.inferred()
+            assert [getattr(value, "value", value) for value in inferred] == (
+                expected_values
+            )
+
+    def test_if_expression_uses_truthiness(self) -> None:
+        ast_nodes = extract_node("""
+        from unknown import unknown
+        class Apple:
+            def __bool__(self):
+                return unknown
+        "cat" if Apple() and 0 else "dog" #@
+        "cat" if Apple() or 1 else "dog" #@
+        "cat" if Apple() and 1 else "dog" #@
+        """)
+        expected = [["dog"], ["cat"], ["cat", "dog"]]
+        for node, expected_values in zip(ast_nodes, expected):
+            assert [value.value for value in node.inferred()] == expected_values
+
+    def test_unary_operation_on_bool_op(self) -> None:
+        node = extract_node("-(0 or 3)")
+        assert [value.value for value in node.inferred()] == [-3]
+
     def test_other_nodes(self) -> None:
         ast_nodes = extract_node("""
         def test(): pass
