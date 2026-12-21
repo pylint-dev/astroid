@@ -18,9 +18,15 @@ from astroid.exceptions import (
     InferenceError,
     MroError,
 )
+from astroid.nodes.node_classes import COMPARE_OPS
 from astroid.typing import InferenceResult
 
 _NameNodes = nodes.AssignAttr | nodes.Attribute | nodes.AssignName | nodes.Name
+
+_MIRRORED_OPS = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
+"""The comparisons a length constraint supports, with the one to use when the
+operands are swapped.
+"""
 
 
 class Constraint(ABC):
@@ -273,6 +279,71 @@ class EqualityConstraint(Constraint):
             return self.negate ^ (inferred is operand_inferred)
 
         return True
+
+
+class LengthConstraint(Constraint):
+    """Represents a "len(x) == n" constraint, one with another comparison, or
+    a bare "len(x)".
+    """
+
+    def __init__(
+        self, node: nodes.NodeNG, op: str, length: nodes.NodeNG, negate: bool
+    ) -> None:
+        super().__init__(node=node, negate=negate)
+        self.op = op
+        self.length = length
+
+    @classmethod
+    def match(
+        cls, node: _NameNodes, expr: nodes.NodeNG, negate: bool = False
+    ) -> Self | None:
+        """Return a new constraint for node if expr matches one of these patterns:
+
+        - "len(node) op length": use the given comparison
+        - "length op len(node)": use the mirrored comparison
+        - "len(node)": same as "len(node) != 0"
+
+        Return None if no pattern matches.
+        """
+        if _is_len_call(expr, node):
+            return cls(node=node, op="!=", length=nodes.Const(0), negate=negate)
+        if not (isinstance(expr, nodes.Compare) and len(expr.ops) == 1):
+            return None
+        op, right = expr.ops[0]
+        if op not in _MIRRORED_OPS:
+            return None
+        if _is_len_call(expr.left, node):
+            return cls(node=node, op=op, length=right, negate=negate)
+        if _is_len_call(right, node):
+            return cls(node=node, op=_MIRRORED_OPS[op], length=expr.left, negate=negate)
+        return None
+
+    def satisfied_by(
+        self, inferred: InferenceResult, context: InferenceContext
+    ) -> bool:
+        """Return True for values of unknown length, False for constants without
+        a length, or depending on negate flag:
+
+        - negate=False: satisfied when the length of inferred passes the comparison.
+        - negate=True: satisfied when the length of inferred fails the comparison.
+        """
+        if isinstance(inferred, nodes.Const) and not isinstance(
+            inferred.value, (str, bytes)
+        ):
+            # len() raises a TypeError, so neither branch is reached.
+            return False
+
+        inferred_length = _known_length(inferred)
+        if inferred_length is None:
+            return True
+
+        length = util.safe_infer(self.length, context)
+        if not (
+            isinstance(length, nodes.Const) and isinstance(length.value, (int, float))
+        ):
+            return True
+
+        return self.negate ^ COMPARE_OPS[self.op](inferred_length, length.value)
 
 
 class _CompoundConstraint(Constraint):
@@ -571,8 +642,8 @@ def _add_ifs_constraints(
 _CONSTRAINTS_BY_NODE_TYPE: dict[type[nodes.NodeNG], tuple[type[Constraint], ...]] = {
     nodes.Attribute: (BooleanConstraint,),
     nodes.BoolOp: (_CompoundConstraint,),
-    nodes.Call: (TypeConstraint, CallableConstraint),
-    nodes.Compare: (NoneConstraint, EqualityConstraint),
+    nodes.Call: (TypeConstraint, CallableConstraint, LengthConstraint),
+    nodes.Compare: (NoneConstraint, EqualityConstraint, LengthConstraint),
     nodes.Name: (BooleanConstraint,),
     # No nodes.UnaryOp entry: _match_constraint handles ``not`` itself, by matching
     # the operand with the inversion flipped, so that any constraint can be negated.
@@ -590,6 +661,43 @@ def _matches(node1: nodes.NodeNG | bases.Proxy, node2: nodes.NodeNG) -> bool:
         return node1.value == node2.value
 
     return False
+
+
+def _is_len_call(expr: nodes.NodeNG, node: _NameNodes) -> bool:
+    """Return True if expr is "len(node)"."""
+    return (
+        isinstance(expr, nodes.Call)
+        and isinstance(expr.func, nodes.Name)
+        and expr.func.name == "len"
+        and not expr.keywords
+        and len(expr.args) == 1
+        and _matches(expr.args[0], node)
+    )
+
+
+def _known_length(inferred: InferenceResult) -> int | None:
+    """Return the length of inferred, or None if it is unknown.
+
+    Only literals have a known length. Elements of a set and keys of a dict count
+    once per distinct constant: other elements may be equal to each other.
+    """
+    if isinstance(inferred, nodes.Const):
+        return len(inferred.value) if isinstance(inferred.value, (str, bytes)) else None
+    if isinstance(inferred, nodes.Dict):
+        elements = [key for key, _ in inferred.items]
+        unique = True
+    elif isinstance(inferred, nodes.BaseContainer):
+        elements = inferred.elts
+        unique = not isinstance(inferred, (nodes.List, nodes.Tuple))
+    else:
+        return None
+    if any(isinstance(elt, (nodes.Starred, nodes.DictUnpack)) for elt in elements):
+        return None
+    if not unique or len(elements) <= 1:
+        return len(elements)
+    if not all(isinstance(elt, nodes.Const) for elt in elements):
+        return None
+    return len({elt.value for elt in elements})
 
 
 def _match_constraint(

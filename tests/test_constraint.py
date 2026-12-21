@@ -14,8 +14,12 @@ import pytest
 
 from astroid import builder, nodes
 from astroid.bases import Instance
-from astroid.constraint import _CompoundConstraint, constraint_applies
-from astroid.context import _invalidate_cache
+from astroid.constraint import (
+    LengthConstraint,
+    _CompoundConstraint,
+    constraint_applies,
+)
+from astroid.context import InferenceContext, _invalidate_cache
 from astroid.nodes._base_nodes import LookupMixIn
 from astroid.util import Uninferable
 
@@ -2551,3 +2555,224 @@ def test_guards_cache_does_not_keep_trees_alive() -> None:
     LookupMixIn.lookup.cache_clear()  # pylint: disable=no-member
     gc.collect()
     assert tree() is None
+
+
+@pytest.mark.parametrize(
+    ("condition", "satisfy_val", "fail_val"),
+    (
+        ("len(x) == 2", "[1, 2]", "[]"),
+        ("len(x) != 2", "(1, 2, 3)", "(1, 2)"),
+        ("len(x) < 2", "{1}", "{1, 2}"),
+        ("len(x) <= 2", "{1: 2}", "{1: 2, 3: 4, 5: 6}"),
+        ("len(x) > 2", "'abc'", "'ab'"),
+        ("len(x) >= 2", "b'ab'", "b'a'"),
+        ("not len(x) == 2", "[1]", "[1, 2]"),
+        ("2 == len(x)", "[1, 2]", "[]"),
+        ("2 != len(x)", "(1, 2, 3)", "(1, 2)"),
+        ("2 > len(x)", "{1}", "{1, 2}"),
+        ("2 >= len(x)", "{1: 2}", "{1: 2, 3: 4, 5: 6}"),
+        ("2 < len(x)", "'abc'", "'ab'"),
+        ("2 <= len(x)", "b'ab'", "b'a'"),
+        ("len(x)", "[1]", "[]"),
+        ("not len(x)", "()", "(1,)"),
+        ("len(x) > 1.5", "[1, 2]", "[1]"),
+        ("len(x) == 2", "frozenset((1, 2))", "frozenset((1,))"),
+        ("len(x) == 1", "{1, 1}", "{1, 2}"),
+        ("len(x) == 1", "{1: 2, 1: 3}", "{1: 2, 3: 4}"),
+        ("len(x) == 1", "{y}", "set()"),
+        ("len(x) == 1", "{y: 2}", "{}"),
+        ("len(x) == 2", "[y, y]", "[y]"),
+    ),
+)
+def test_length(condition: str, satisfy_val: str, fail_val: str) -> None:
+    """Test constraint for the length of a variable."""
+    node1, node2 = builder.extract_node(f"""
+    def f1(y, x = {fail_val}):
+        if {condition}:  # Filters out default value
+            return (
+                x  #@
+            )
+
+    def f2(y, x = {satisfy_val}):
+        if {condition}:  # Does not filter out default value
+            return (
+                x  #@
+            )
+    """)
+
+    assert node1.inferred() == [Uninferable]
+
+    inferred = node2.inferred()
+    assert len(inferred) == 2
+    assert inferred[0].as_string() == satisfy_val
+    assert inferred[1] is Uninferable
+
+
+def test_length_else() -> None:
+    """Test that the else branch keeps the values that fail the comparison."""
+    node1, node2 = builder.extract_node("""
+    def f(flag):
+        x = ["apple", "banana"] if flag else ["cherry"]
+        if len(x) == 2:
+            return (
+                x  #@
+            )
+        else:
+            return (
+                x  #@
+            )
+    """)
+
+    assert [value.as_string() for value in node1.inferred()] == ["['apple', 'banana']"]
+    assert [value.as_string() for value in node2.inferred()] == ["['cherry']"]
+
+
+def test_length_guard() -> None:
+    """Test that a guard on the length narrows the code after it."""
+    node = builder.extract_node("""
+    def f(flag):
+        x = ["apple", "banana"] if flag else []
+        if not len(x):
+            return
+        x  #@
+    """)
+
+    assert [value.as_string() for value in node.inferred()] == ["['apple', 'banana']"]
+
+
+def test_length_inferred_operand() -> None:
+    """Test that the length to compare with is inferred."""
+    node = builder.extract_node("""
+    SIZE = 2
+
+    def f(flag):
+        x = ["apple", "banana"] if flag else ["cherry"]
+        if len(x) == SIZE:
+            return (
+                x  #@
+            )
+    """)
+
+    assert [value.as_string() for value in node.inferred()] == ["['apple', 'banana']"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    (
+        "range(3)",
+        "object()",
+        # Elements that are not constants may be equal to each other.
+        "{y, z}",
+        "{y: 1, z: 2}",
+        "{1, y}",
+    ),
+)
+def test_length_unknown(value: str) -> None:
+    """Test that values of unknown length are not filtered out."""
+    node = builder.extract_node(f"""
+    def f(y, z, x = {value}):
+        if len(x) == 5:
+            return (
+                x  #@
+            )
+    """)
+
+    inferred = node.inferred()
+    assert len(inferred) == 2
+    assert inferred[1] is Uninferable
+
+
+@pytest.mark.parametrize("value", ("[*y]", "{*y}", "{**y}"))
+def test_length_unknown_unpacking(value: str) -> None:
+    """Test that a literal that unpacks another value has an unknown length."""
+    literal = builder.extract_node(value)
+    name = builder.extract_node("x")
+    constraint = LengthConstraint.match(name, builder.extract_node("len(x) == 5"))
+    assert constraint is not None
+    assert constraint.satisfied_by(literal, InferenceContext())
+
+
+@pytest.mark.parametrize(
+    "condition",
+    (
+        "len(x) == y",
+        "y == len(x)",
+        "2 == 2",
+        "len(x) == '2'",
+        "len(x) is 2",
+        "len(x) in (2,)",
+        "len(x) == len(x) == 0",
+        "len(y) == 0",
+        "len(x, y) == 0",
+        "len(x=x) == 0",
+        "size(x) == 0",
+    ),
+)
+def test_length_unsupported(condition: str) -> None:
+    """Test that unsupported or uninferable comparisons do not filter out values."""
+    node = builder.extract_node(f"""
+    def f(y, x = []):
+        if {condition}:
+            return (
+                x  #@
+            )
+    """)
+
+    inferred = node.inferred()
+    assert len(inferred) == 2
+    assert isinstance(inferred[0], nodes.List)
+    assert inferred[1] is Uninferable
+
+
+def test_length_attribute() -> None:
+    """Test constraint for the length of an attribute, as in pylint#9986."""
+    node = builder.extract_node("""
+    class C:
+        def __init__(self):
+            self.data = {}
+
+        def dump(self):
+            if len(self.data) == 1:
+                return (
+                    self.data  #@
+                )
+    """)
+
+    assert node.inferred() == [Uninferable]
+
+
+@pytest.mark.parametrize("value", ("None", "1", "1.5"))
+def test_length_without_len(value: str) -> None:
+    """Test that a constant without a length is filtered out of both branches,
+    since len() raises a TypeError for it.
+    """
+    node1, node2 = builder.extract_node(f"""
+    def f(x = {value}):
+        if len(x) > 0:
+            return (
+                x  #@
+            )
+        else:
+            return (
+                x  #@
+            )
+    """)
+
+    assert node1.inferred() == [Uninferable]
+    assert node2.inferred() == [Uninferable]
+
+
+def test_length_without_len_and_stale_literal() -> None:
+    """Test that None is not the only value left when a list literal is filtered
+    out, as in ``x = None if flag else []`` followed by ``x.append(...)``.
+    """
+    node = builder.extract_node("""
+    def f(flag):
+        x = None if flag else []
+        if len(x) > 0:
+            return (
+                x  #@
+            )
+    """)
+
+    assert node.inferred() == [Uninferable]
