@@ -76,7 +76,9 @@ def _patch_path_parents(node: nodes.ClassDef) -> None:
 
 
 def _looks_like_parents_subscript(node: nodes.Subscript) -> bool:
-    if not (isinstance(node.value, nodes.Attribute) and node.value.attrname == "parents"):
+    if not (
+        isinstance(node.value, nodes.Attribute) and node.value.attrname == "parents"
+    ):
         return False
 
     try:
@@ -116,5 +118,6 @@ def register(manager: AstroidManager) -> None:
         manager.register_transform(
             nodes.ClassDef,
             _patch_path_parents,
-            lambda node: node.qname() in {"pathlib._PathParents", "pathlib._local._PathParents"},
+            lambda node: node.qname()
+            in {"pathlib._PathParents", "pathlib._local._PathParents"},
         )
