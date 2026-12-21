@@ -1,0 +1,4 @@
+``pathlib.Path.parents`` subscript inference now works when ``parents`` is assigned
+to a variable or attribute before indexing on Python versions using ``_PathParents``.
+
+Closes #2864

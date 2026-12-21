@@ -3,6 +3,8 @@
 # Copyright (c) https://github.com/pylint-dev/astroid/blob/main/CONTRIBUTORS.txt
 
 
+import pytest
+
 import astroid
 from astroid import bases, nodes
 from astroid.const import PY313
@@ -86,3 +88,70 @@ def test_inference_parents_subscript_user_tuple() -> None:
     (parent,) = subscript.inferred()
     assert isinstance(parent, nodes.Const)
     assert parent.value == "Alice"
+
+
+@pytest.mark.skipif(
+    PY313,
+    reason="Python 3.13 Path.parents returns a plain tuple built in pathlib._abc",
+)
+def test_inference_parents_variable_subscript() -> None:
+    """Test inference of ``pathlib.Path.parents`` assigned to a variable."""
+    code_samples = [
+        """
+        from pathlib import Path
+
+        cwd = Path.cwd()
+        parents = cwd.parents
+        parents[0]  #@
+        """,
+        """
+        from pathlib import Path
+
+        cwd = Path.cwd()
+        p = cwd.parents
+        p[-1]  #@
+        """,
+        """
+        from pathlib import Path
+
+        cwd = Path.cwd()
+        idx = 0
+        parents = cwd.parents
+        parents[idx]  #@
+        """,
+        """
+        from pathlib import Path
+
+        class Helper:
+            def first_parent(self):
+                self.parents_cache = Path.cwd().parents
+                return self.parents_cache[0]
+
+        Helper().first_parent()  #@
+        """,
+    ]
+    for code in code_samples:
+        node = astroid.extract_node(code)
+        inferred = node.inferred()
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], bases.Instance)
+        assert inferred[0].qname() == "pathlib.Path"
+
+
+@pytest.mark.skipif(
+    PY313,
+    reason="Python 3.13 Path.parents returns a plain tuple built in pathlib._abc",
+)
+def test_inference_parents_variable_slice() -> None:
+    """Test slicing ``pathlib.Path.parents`` assigned to a variable."""
+    node = astroid.extract_node("""
+    from pathlib import Path
+
+    cwd = Path.cwd()
+    parents = cwd.parents
+    parents[:2]  #@
+    """)
+    inferred = node.inferred()
+    assert len(inferred) == 1
+    assert isinstance(inferred[0], bases.Instance)
+    assert inferred[0].qname() == "builtins.tuple"
