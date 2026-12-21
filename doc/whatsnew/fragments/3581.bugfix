@@ -1,1 +1,3 @@
 Keep only the first occurrence of each equal key when inferring ``list(d)`` and ``tuple(d)`` for dictionary literals.
+
+Refs #3581
