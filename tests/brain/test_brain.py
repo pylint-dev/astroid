@@ -1741,7 +1741,9 @@ def test_infer_dict_from_keys() -> None:
 
 def test_container_transform_repeated_dict_keys() -> None:
     for builtin in ("list", "tuple"):
-        node = astroid.extract_node(f"{builtin}({{1: 'first', 2: 'second', True: 'last'}})")
+        node = astroid.extract_node(
+            f"{builtin}({{1: 'first', 2: 'second', True: 'last'}})"
+        )
         inferred = next(node.infer())
         assert isinstance(inferred, (nodes.List, nodes.Tuple))
         assert [element.value for element in inferred.elts] == [1, 2]
