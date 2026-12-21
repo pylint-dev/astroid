@@ -6,4 +6,4 @@ constants now format as the value they hold, and values that are not fully
 known (instances, classes, modules, containers holding unknown elements) are
 ``Uninferable``, matching ``str.format()`` and ``%`` formatting.
 
-Refs #XXXX
+Refs #3583
