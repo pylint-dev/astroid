@@ -1,0 +1,1 @@
+Infer the single argument of ``slice(stop)`` as the stop bound.
