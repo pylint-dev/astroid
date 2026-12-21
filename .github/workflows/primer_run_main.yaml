@@ -1,0 +1,156 @@
+# Lint open source projects with pylint's primer and the astroid of 'main'.
+# 'Primer / Run' compares the result with the one of a pull request. Both use the
+# commit of pylint pinned in .github/primer_pylint_sha.txt.
+
+name: Primer / Main
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # These two need to be the SAME as in 'Primer / Run'
+  CACHE_VERSION: 1
+  KEY_PREFIX: venv-primer
+
+permissions:
+  contents: read
+
+jobs:
+  run-primer:
+    name: Run / batch index ${{ matrix.batchIdx }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # These three need to be the SAME as in 'Primer / Run' and 'Primer / Comment'
+        python-version: ["3.14"]
+        batches: [4]
+        batchIdx: [0, 1, 2, 3]
+    steps:
+      - name: Check out astroid from GitHub
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: astroid
+          persist-credentials: false
+      # Pinned on purpose, upgraded by script/bump_primer_pylint.py
+      - name: Get the commit of pylint
+        id: pylint-sha
+        run: echo "sha=$(cat astroid/.github/primer_pylint_sha.txt)" >> $GITHUB_OUTPUT
+      - name: Check out pylint from GitHub
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: pylint-dev/pylint
+          ref: ${{ steps.pylint-sha.outputs.sha }}
+          path: pylint
+          persist-credentials: false
+      - name: Set up Python ${{ matrix.python-version }}
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          check-latest: true
+
+      - name: Restore Python virtual environment
+        id: cache-venv
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: venv
+          key: >-
+            ${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{
+            env.KEY_PREFIX }}-${{ env.CACHE_VERSION }}-${{
+            hashFiles('pylint/pyproject.toml', 'pylint/requirements_test*.txt') }}
+      - name: Create Python virtual environment
+        if: steps.cache-venv.outputs.cache-hit != 'true'
+        working-directory: pylint
+        run: |
+          python -m venv ../venv
+          . ../venv/bin/activate
+          python -m pip install --upgrade pip
+          pip install --upgrade --requirement requirements_test.txt
+      # Explicit because of 'cancel-in-progress: true'
+      - name: Save Python virtual environment
+        if: steps.cache-venv.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: venv
+          key: >-
+            ${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{
+            env.KEY_PREFIX }}-${{ env.CACHE_VERSION }}-${{
+            hashFiles('pylint/pyproject.toml', 'pylint/requirements_test*.txt') }}
+      # The cached venv contains the pylint and the astroid that were installed
+      # when the cache was created, which can be stale.
+      - name: Install pylint and astroid from their checkout
+        run: |
+          . venv/bin/activate
+          pip install ./pylint ./astroid --no-deps
+
+      - name: Get commit string
+        id: commitstring
+        working-directory: pylint
+        run: |
+          . ../venv/bin/activate
+          python tests/primer/__main__.py prepare --make-commit-string
+          output=$(python tests/primer/__main__.py prepare --read-commit-string)
+          echo "commitstring=$output" >> $GITHUB_OUTPUT
+      - name: Restore projects cache
+        id: cache-projects
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: pylint/tests/.pylint_primer_tests/
+          key: >-
+            ${{ runner.os }}-${{ matrix.python-version }}-${{
+            steps.commitstring.outputs.commitstring }}-primer
+      - name: Regenerate cache
+        if: steps.cache-projects.outputs.cache-hit != 'true'
+        working-directory: pylint
+        run: |
+          . ../venv/bin/activate
+          python tests/primer/__main__.py prepare --clone
+      - name: Save projects cache
+        if: steps.cache-projects.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: pylint/tests/.pylint_primer_tests/
+          key: >-
+            ${{ runner.os }}-${{ matrix.python-version }}-${{
+            steps.commitstring.outputs.commitstring }}-primer
+
+      - name: Run pylint primer
+        working-directory: pylint
+        env:
+          BATCHES: ${{ matrix.batches }}
+          BATCH_IDX: ${{ matrix.batchIdx }}
+        run: |
+          . ../venv/bin/activate
+          python tests/primer/__main__.py run --type=main --batches="$BATCHES" --batchIdx="$BATCH_IDX" 2>warnings.txt
+      - name: Echo warnings
+        if: success() || failure()
+        working-directory: pylint
+        run: |
+          WARNINGS=$(head -c 65000 < warnings.txt)
+          if [[ $WARNINGS ]]
+          then echo "::warning ::$WARNINGS"
+          fi
+      # 'Primer / Run' only reuses this output if it has the same pin.
+      - name: Upload the commit of pylint
+        if: matrix.batchIdx == 0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: primer_pylint_sha
+          path: astroid/.github/primer_pylint_sha.txt
+      - name: Upload output
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name:
+            primer_output_main_${{ matrix.python-version }}_batch${{ matrix.batchIdx }}
+          path: >-
+            pylint/tests/.pylint_primer_tests/output_${{ matrix.python-version
+            }}_main_batch${{ matrix.batchIdx }}.txt
