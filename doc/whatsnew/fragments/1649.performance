@@ -1,0 +1,5 @@
+Avoid spending the inference budget on literal keys and values when unpacking
+dictionaries. Large literal mappings can now be unpacked without repeatedly
+rendering all the earlier keys.
+
+Refs #1649
