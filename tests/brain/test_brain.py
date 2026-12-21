@@ -1663,6 +1663,16 @@ def test_infer_int() -> None:
         assert inferred.qname() == "builtins.int"
 
 
+def test_infer_dict_fromkeys_explicit_default() -> None:
+    node = astroid.extract_node("""
+    default = 7
+    dict.fromkeys("ab", default)["a"]
+    """)
+    inferred = next(node.infer())
+    assert isinstance(inferred, nodes.Const)
+    assert inferred.value == 7
+
+
 def test_infer_dict_from_keys() -> None:
     bad_nodes = astroid.extract_node("""
     dict.fromkeys() #@
