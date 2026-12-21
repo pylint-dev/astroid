@@ -1,1 +1,3 @@
 Preserve the explicit default value when inferring ``dict.fromkeys()``.
+
+Refs #3579
