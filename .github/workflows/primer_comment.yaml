@@ -1,0 +1,152 @@
+# Post the result of 'Primer / Run' on the pull request.
+# It needs to trigger on workflow_run instead of pull_request as we need
+# repository wide access to create a comment. It never checks out or runs the
+# code of the pull request: it only reads the artifacts of the run.
+
+name: Primer / Comment
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] only reads artifacts
+    workflows: [Primer / Run]
+    types:
+      - completed
+
+env:
+  # These two need to be the SAME as in 'Primer / Run'
+  PRIMER_PYTHON: "3.14"
+  BATCHES: 4
+
+permissions:
+  contents: read
+
+jobs:
+  primer-comment:
+    # Skip job if the workflow failed
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    name: Run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pull-requests: write
+    steps:
+      # The default branch, not the pull request
+      - name: Check out the pin of pylint from GitHub
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: astroid
+          sparse-checkout: .github/primer_pylint_sha.txt
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # Pinned on purpose, upgraded by script/bump_primer_pylint.py
+      - name: Get the commit of pylint
+        id: pylint-sha
+        run: echo "sha=$(cat astroid/.github/primer_pylint_sha.txt)" >> $GITHUB_OUTPUT
+      - name: Check out pylint from GitHub
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: pylint-dev/pylint
+          ref: ${{ steps.pylint-sha.outputs.sha }}
+          path: pylint
+          persist-credentials: false
+      - name: Set up Python ${{ env.PRIMER_PYTHON }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PRIMER_PYTHON }}
+          check-latest: true
+      - name: Install pylint and its primer
+        working-directory: pylint
+        run: |
+          python -m venv venv
+          . venv/bin/activate
+          python -m pip install --upgrade pip
+          pip install ".[testutils]"
+
+      - name: Download outputs
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        with:
+          script: |
+            const fs = require('fs');
+            const artifacts_workflow = await github.rest.actions.listWorkflowRunArtifacts({
+               owner: context.repo.owner,
+               repo: context.repo.repo,
+               run_id: process.env.RUN_ID,
+            });
+            const artifacts = artifacts_workflow.data.artifacts.filter((artifact) =>
+              artifact.name.startsWith(`primer_output_main_${process.env.PRIMER_PYTHON}`)
+              || artifact.name.startsWith(`primer_output_pr_${process.env.PRIMER_PYTHON}`)
+            );
+            for (const artifact of artifacts) {
+              const downloaded = await github.rest.actions.downloadArtifact({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                artifact_id: artifact.id,
+                archive_format: "zip",
+              });
+              fs.writeFileSync(`${artifact.name}.zip`, Buffer.from(downloaded.data));
+            }
+
+      # Artifacts come from an untrusted run: only extract the expected files,
+      # outside of the workspace and the virtual environment.
+      - name: Unzip outputs
+        run: |
+          ARTIFACTS_DIR="$RUNNER_TEMP/primer_artifacts"
+          mkdir -p "$ARTIFACTS_DIR"
+          for ((batch = 0; batch < BATCHES; batch++)); do
+            for type in main pr; do
+              unzip -o "primer_output_${type}_${PRIMER_PYTHON}_batch${batch}.zip" \
+                "output_${PRIMER_PYTHON}_${type}_batch${batch}.txt" -d "$ARTIFACTS_DIR"
+            done
+          done
+          if [ -n "$(find "$ARTIFACTS_DIR" -type l)" ]; then
+            echo "Artifacts must not contain symlinks" && exit 1
+          fi
+      - name: Compare outputs
+        working-directory: pylint
+        run: |
+          . venv/bin/activate
+          python tests/primer/__main__.py compare \
+          --commit="${HEAD_SHA}" \
+          --base-file="$RUNNER_TEMP/primer_artifacts/output_${PRIMER_PYTHON}_main_BATCHIDX.txt" \
+          --new-file="$RUNNER_TEMP/primer_artifacts/output_${PRIMER_PYTHON}_pr_BATCHIDX.txt" \
+          --batches="${BATCHES}"
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      - name: Post comment
+        id: post-comment
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const comment = fs.readFileSync('pylint/tests/.pylint_primer_tests/comment.txt', { encoding: 'utf8' });
+            console.log("Comment to post:");
+            console.log(comment);
+
+            const run = context.payload.workflow_run;
+            const { data: prs } = await github.rest.pulls.list({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: "open",
+              head: `${run.head_repository.owner.login}:${run.head_branch}`,
+            });
+            const pr = prs[0];
+            if (!pr) {
+              core.setFailed(`No PR found for commit ${run.head_sha}.`);
+              return;
+            }
+
+            await github.rest.issues.createComment({
+              issue_number: pr.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: comment
+            });
+            return pr.number;
+      - name: Hide old comments
+        # Taken from mypy primer
+        uses: kanga333/comment-hider@c12bb20b48aeb8fc098e35967de8d4f8018fffdf # v0.4.0
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          leave_visible: 1
+          issue_number: ${{ steps.post-comment.outputs.result }}
