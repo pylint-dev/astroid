@@ -311,11 +311,11 @@ def _container_generic_transform(
                     )
                     elts.append(evaluated_object)
     elif isinstance(arg, nodes.Dict):
-        # Dicts need to have consts as strings already.
-        elts = [
-            item[0].value if isinstance(item[0], nodes.Const) else _use_default()
-            for item in arg.items
-        ]
+        # Iterating a dict yields each key once, in first insertion order.
+        elts = dict.fromkeys(
+            key.value if isinstance(key, nodes.Const) else _use_default()
+            for key, _ in arg.items
+        )
     elif isinstance(arg, nodes.Const) and isinstance(arg.value, (str, bytes)):
         # Don't expand an oversized string into one Const node per character.
         if len(arg.value) > _MAX_INFERABLE_STR_LEN:
