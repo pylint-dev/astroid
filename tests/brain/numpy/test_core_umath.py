@@ -12,6 +12,7 @@ except ImportError:
     HAS_NUMPY = False
 
 from astroid import bases, builder, nodes, util
+from astroid.brain.brain_numpy_core_umath import _looks_like_ufunc_call
 from astroid.brain.brain_numpy_utils import numpy_version_2_or_later
 
 
@@ -276,8 +277,8 @@ class NumpyBrainCoreUmathTest(unittest.TestCase):
         self.assertEqual(inferred_values[0].value, 42)
 
     def test_numpy_core_umath_functions_array_ufunc_override_fallback(self):
-        """Calls that do not pass an instance overriding ufuncs to a fake ufunc
-        keep the default inference.
+        """A call that cannot pass an instance overriding ufuncs to a fake ufunc
+        keeps the default inference.
         """
         node = builder.extract_node("""
         import numpy as np
@@ -286,14 +287,135 @@ class NumpyBrainCoreUmathTest(unittest.TestCase):
             def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
                 return Series()
 
+        def func(dtype):
+            np.log(1.0, dtype=dtype) #@
+
         np.log(Series) #@
-        np.log(undefined_name) #@
+        np.add.reduce([1.0, 2.0]) #@
         """)
         for call in node:
             with self.subTest(call=call.as_string()):
                 inferred_values = list(call.infer())
                 self.assertEqual(len(inferred_values), 1)
                 self.assertEqual(inferred_values[0].pytype(), ".ndarray")
+
+    def test_numpy_core_umath_functions_maybe_array_ufunc_override(self):
+        """A ufunc called on an operand that may override ufuncs is inferred as
+        Uninferable, and as the ndarray of the default inference.
+        """
+        node = builder.extract_node("""
+        import numpy as np
+
+        class Series:
+            def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+                return Series()
+
+        def func(value, condition, args, kwargs):
+            np.log(value) #@
+            np.log(Series() if condition else 1.0) #@
+            np.add(*args) #@
+            np.log(1.0, **kwargs) #@
+
+        np.log(undefined_name) #@
+        np.log(np.log1p(Series())) #@
+        np.add(*[Series(), 1.0]) #@
+        """)
+        for call in node:
+            with self.subTest(call=call.as_string()):
+                inferred_values = list(call.infer())
+                self.assertEqual(len(inferred_values), 2)
+                self.assertIs(inferred_values[0], util.Uninferable)
+                self.assertEqual(inferred_values[1].pytype(), ".ndarray")
+
+    def test_numpy_core_umath_functions_array_ufunc_override_keywords(self):
+        """Keyword operands, including ``out`` and ``where``, dispatch to
+        ``__array_ufunc__`` too.
+        """
+        node = builder.extract_node("""
+        import numpy as np
+
+        class Series:
+            def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+                return Series()
+
+        np.log(x=Series()) #@
+        np.log(1.0, out=Series()) #@
+        np.log(1.0, out=(Series(),)) #@
+        np.log(1.0, where=Series()) #@
+        """)
+        for call in node:
+            with self.subTest(call=call.as_string()):
+                self.assertEqual(list(call.infer()), [util.Uninferable])
+
+    def test_numpy_core_umath_functions_array_ufunc_override_aliases(self):
+        """A ufunc imported under another name or assigned to a name dispatches
+        to ``__array_ufunc__`` too.
+        """
+        node = builder.extract_node("""
+        import numpy as np
+        from numpy import log as ln
+
+        class Series:
+            def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+                return Series()
+
+        f = np.log
+        g = ln
+        ln(Series()) #@
+        f(Series()) #@
+        g(Series()) #@
+        """)
+        for call in node:
+            with self.subTest(call=call.as_string()):
+                self.assertEqual(list(call.infer()), [util.Uninferable])
+
+    def test_numpy_core_umath_functions_not_followed_aliases(self):
+        """Calls through names that are not bound to a ufunc, or only through
+        another assignment, do not get the ufunc inference tip.
+        """
+        node = builder.extract_node("""
+        import numpy as np
+        from numpy import array as arr
+        from math import log as ln
+
+        f = np.log
+        g = f
+        h = len
+
+        def func(log):
+            log(1.0) #@
+
+        arr(1.0) #@
+        ln(1.0) #@
+        g(1.0) #@
+        h(1.0) #@
+        """)
+        for call in node:
+            with self.subTest(call=call.as_string()):
+                self.assertFalse(_looks_like_ufunc_call(call))
+
+    def test_numpy_core_umath_functions_array_ufunc_override_methods(self):
+        """Ufunc methods dispatch to ``__array_ufunc__`` too."""
+        node = builder.extract_node("""
+        import numpy as np
+
+        class Series:
+            def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+                return Series()
+
+            def outer(self, other):
+                return 42
+
+        np.add.accumulate(Series()) #@
+        np.add.outer(Series(), Series()) #@
+        add = np.add
+        add.reduce(Series()) #@
+        Series().outer(Series()) #@
+        """)
+        for call in node[:3]:
+            with self.subTest(call=call.as_string()):
+                self.assertEqual(list(call.infer()), [util.Uninferable])
+        self.assertEqual(node[3].inferred()[0].value, 42)
 
     def test_numpy_core_umath_function_name_maybe_not_from_numpy(self):
         """A name that may be bound to something other than a ufunc keeps the

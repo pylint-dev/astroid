@@ -1,6 +1,13 @@
 A numpy ufunc called on an object that defines ``__array_ufunc__``, such as a
 pandas ``Series`` or ``DataFrame``, is no longer inferred as an ``ndarray``,
 since that object decides what the call returns. This removes false positive
-``no-member`` messages in pylint such as ``np.log(series).ewm(...)``.
+``no-member`` messages in pylint such as ``np.log(series).ewm(...)``. Keyword
+operands such as ``out=``, ufunc methods such as ``np.add.accumulate``, and
+ufuncs bound to another name, as in ``from numpy import log as ln`` or
+``f = np.log``, are handled too. A call whose operand may override ufuncs, or
+cannot be inferred, is inferred as ``Uninferable`` together with the
+``ndarray``. Out of scope: names bound to a ufunc through more than one
+assignment (``g = f`` after ``f = np.log``), and the elements of a starred
+argument, which is treated as unknown.
 
 Closes #3548

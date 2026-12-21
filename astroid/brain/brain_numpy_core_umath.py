@@ -29,7 +29,7 @@ from astroid.exceptions import (
 )
 from astroid.inference_tip import inference_tip
 from astroid.manager import AstroidManager
-from astroid.typing import InferenceResult
+from astroid.typing import InferenceResult, SuccessfulInferenceResult
 
 
 def _numpy_core_umath_source() -> str:
@@ -183,20 +183,72 @@ def _ufunc_names() -> frozenset[str]:
     )
 
 
-def _looks_like_ufunc_call(node: nodes.Call) -> bool:
-    """Whether ``node`` looks like ``np.log(...)`` or ``log(...)``, with ``log``
-    imported from numpy.
+# Methods of a ufunc that numpy also dispatches to ``__array_ufunc__``.
+_UFUNC_METHODS = frozenset({"accumulate", "at", "outer", "reduce", "reduceat"})
+
+# Options that numpy does not pass on to ``__array_ufunc__`` as operands.
+_OPTIONS = frozenset(
+    {"axis", "casting", "dtype", "initial", "keepdims", "order", "signature", "subok"}
+)
+
+
+def _bindings(node: nodes.Name) -> list[InferenceResult]:
+    """The statements that may bind ``node`` in its scope, or else in its
+    module.
+
+    Cheaper than a lookup, for a check that runs on every call.
+    """
+    scope = node.scope()
+    bindings = scope.locals.get(node.name)
+    if bindings is None and scope is not node.root():
+        bindings = node.root().locals.get(node.name)
+    return bindings or []
+
+
+def _looks_like_ufunc(node: nodes.NodeNG, follow_assignments: bool = True) -> bool:
+    """Whether ``node`` looks like a ufunc: ``np.log``, or a name bound to one,
+    such as ``log``, ``ln`` or ``f`` after ``from numpy import log``,
+    ``from numpy import log as ln`` or ``f = np.log``.
+
+    The inference tip checks that it really is one.
+    """
+    if isinstance(node, nodes.Attribute):
+        return attribute_name_looks_like_numpy_member(_ufunc_names(), node)
+    if not isinstance(node, nodes.Name):
+        return False
+    for stmt in _bindings(node):
+        if isinstance(stmt, nodes.ImportFrom):
+            module = (stmt.modname or "").split(".")[0]
+            if module == "numpy" and stmt.real_name(node.name) in _ufunc_names():
+                return True
+        elif (
+            follow_assignments
+            and isinstance(stmt, nodes.AssignName)
+            and isinstance(stmt.parent, nodes.Assign)
+            and _looks_like_ufunc(stmt.parent.value, follow_assignments=False)
+        ):
+            return True
+    return False
+
+
+def _called_ufunc(node: nodes.Call) -> nodes.NodeNG | None:
+    """The ufunc that ``node`` calls, as in ``np.log(...)``, or calls a method
+    of, as in ``np.add.outer(...)``, if it looks like one.
     """
     func = node.func
-    if isinstance(func, nodes.Attribute):
-        return attribute_name_looks_like_numpy_member(_ufunc_names(), func)
-    if isinstance(func, nodes.Name) and func.name in _ufunc_names():
-        return any(
-            isinstance(stmt, nodes.ImportFrom)
-            and (stmt.modname or "").split(".")[0] == "numpy"
-            for stmt in func.lookup(func.name)[1]
-        )
-    return False
+    if (
+        isinstance(func, nodes.Attribute)
+        and func.attrname in _UFUNC_METHODS
+        and _looks_like_ufunc(func.expr)
+    ):
+        return func.expr
+    if _looks_like_ufunc(func):
+        return func
+    return None
+
+
+def _looks_like_ufunc_call(node: nodes.Call) -> bool:
+    return _called_ufunc(node) is not None
 
 
 def _is_fake_ufunc(value: InferenceResult) -> bool:
@@ -223,7 +275,7 @@ def _overrides_ufuncs(value: InferenceResult) -> bool:
 
 
 def _infer_all(
-    node: nodes.NodeNG, context: InferenceContext | None
+    node: SuccessfulInferenceResult, context: InferenceContext | None
 ) -> list[InferenceResult]:
     """Every value ``node`` may take, or none if its inference fails."""
     # Infer on a copy, so that the default inference of the call, which runs
@@ -236,23 +288,73 @@ def _infer_all(
         return []
 
 
+def _operands(node: nodes.Call) -> Iterator[SuccessfulInferenceResult]:
+    """The arguments of ``node`` that numpy checks for ``__array_ufunc__``.
+
+    A ``Starred`` argument or a ``**`` keyword stands for unknown arguments.
+    """
+    yield from node.args
+    for keyword in node.keywords:
+        if keyword.arg is None:
+            yield keyword
+        elif keyword.arg == "out" and isinstance(keyword.value, nodes.Tuple):
+            yield from keyword.value.elts
+        elif keyword.arg not in _OPTIONS:
+            yield keyword.value
+
+
+def _operand_overrides_ufuncs(
+    node: SuccessfulInferenceResult, context: InferenceContext | None
+) -> bool | None:
+    """Whether every value of ``node`` overrides ufuncs, or none does.
+
+    ``None`` if only some of them may, or if some value is unknown: a name that
+    cannot be inferred may well be a pandas ``Series``.
+    """
+    if isinstance(node, (nodes.Starred, nodes.Keyword)):
+        return None
+    values = _infer_all(node, context)
+    if not values or any(isinstance(value, util.UninferableBase) for value in values):
+        return None
+    overrides = [_overrides_ufuncs(value) for value in values]
+    if all(overrides):
+        return True
+    if any(overrides):
+        return None
+    return False
+
+
 def infer_ufunc_call(
     node: nodes.Call, context: InferenceContext | None = None
-) -> Iterator[util.UninferableBase]:
-    """Infer a ufunc call on an object that overrides ufuncs as Uninferable.
+) -> Iterator[InferenceResult]:
+    """Infer a ufunc call that may dispatch to ``__array_ufunc__``.
 
     The fake ufuncs always return an ``ndarray``, but a ufunc called on an
-    object that defines ``__array_ufunc__`` returns whatever that method
-    returns. Fall back to the fake ufunc for every other call.
+    object that defines ``__array_ufunc__``, positionally, by keyword or through
+    ``out``, returns whatever that method returns. So the call is Uninferable
+    if an operand always overrides ufuncs. If an operand only may, because it
+    has other possible values or cannot be inferred, the call is Uninferable
+    or the ``ndarray`` of the default inference. Every other call keeps the
+    default inference.
     """
-    funcs = _infer_all(node.func, context)
-    if not funcs or not all(_is_fake_ufunc(func) for func in funcs):
+    ufunc = _called_ufunc(node)
+    assert ufunc is not None
+    ufuncs = _infer_all(ufunc, context)
+    if not ufuncs or not all(_is_fake_ufunc(value) for value in ufuncs):
         raise UseInferenceDefault
 
-    for arg in node.args:
-        if any(_overrides_ufuncs(value) for value in _infer_all(arg, context)):
-            return iter([util.Uninferable])
-    raise UseInferenceDefault
+    may_override = False
+    for operand in _operands(node):
+        overrides = _operand_overrides_ufuncs(operand, context)
+        if overrides:
+            yield util.Uninferable
+            return
+        may_override = may_override or overrides is None
+    if not may_override:
+        raise UseInferenceDefault
+    yield util.Uninferable
+    # The default inference of the call, which gives the ``ndarray``.
+    yield from node._infer(context=context)
 
 
 def register(manager: AstroidManager) -> None:
