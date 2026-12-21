@@ -2425,7 +2425,8 @@ class Dict(NodeNG, Instance):
                 except (AstroidTypeError, AstroidIndexError):
                     continue
 
-            for inferredkey in key.infer(context):
+            inferred_keys = (key,) if self._is_plain_const(key) else key.infer(context)
+            for inferredkey in inferred_keys:
                 if isinstance(inferredkey, util.UninferableBase):
                     continue
                 if isinstance(inferredkey, Const) and isinstance(index, Const):
@@ -2457,12 +2458,14 @@ class Dict(NodeNG, Instance):
             yield new_seq
 
     @staticmethod
+    def _is_plain_const(item: InferenceResult) -> bool:
+        # Const._infer yields the node itself unless a transform overrides it.
+        return isinstance(item, Const) and item._explicit_inference is None
+
     def _infer_item(
-        item: InferenceResult, context: InferenceContext | None
+        self, item: InferenceResult, context: InferenceContext | None
     ) -> InferenceResult | None:
-        # Const._infer yields the node itself. Don't spend the inference
-        # budget on literal keys and values unless a transform overrides it.
-        if isinstance(item, Const) and item._explicit_inference is None:
+        if self._is_plain_const(item):
             return item
         return util.safe_infer(item, context=context)
 
