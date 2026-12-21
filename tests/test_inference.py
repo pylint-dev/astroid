@@ -8066,6 +8066,43 @@ def test_formatted_value_conversion(
 
 
 @pytest.mark.parametrize(
+    "code, expected",
+    [
+        # Containers of constants format as the value they hold, not as
+        # the repr of the astroid node.
+        ("f'{[1, 2]}'", "[1, 2]"),
+        ("f'{(1, \"a\")}'", "(1, 'a')"),
+        ("f'{({1, 2})}'", "{1, 2}"),
+        ("f'{ {\"a\": 1} }'", "{'a': 1}"),
+        ("f'{[[1], {\"a\": (2,)}]}'", "[[1], {'a': (2,)}]"),
+        ("f'{[1, 2]!r}'", "[1, 2]"),
+        ("f'{[1, 2]!s:>8}'", "  [1, 2]"),
+        # Values that are not fully known are Uninferable, like the
+        # equivalent ``str.format()`` and ``%`` formatting.
+        ("f'{[missing]}'", util.Uninferable),
+        ("f'{[object()]}'", util.Uninferable),
+        ("f'{int}'", util.Uninferable),
+        # Unhashable container elements cannot be reproduced.
+        ("f'{({[1]})}'", util.Uninferable),
+        ("f'{ {[1]: 2} }'", util.Uninferable),
+        # A numeric format code does not apply to a list.
+        ("f'{[1]:d}'", util.Uninferable),
+    ],
+)
+def test_formatted_value_container(
+    code: str, expected: str | util.UninferableBase
+) -> None:
+    node = extract_node(code)
+    inferred = list(node.infer())
+    assert len(inferred) == 1
+    if expected is util.Uninferable:
+        assert inferred[0] is util.Uninferable
+    else:
+        assert isinstance(inferred[0], nodes.Const)
+        assert inferred[0].value == expected
+
+
+@pytest.mark.parametrize(
     "code",
     [
         '"{:>2000000000}".format("x")',
@@ -8104,7 +8141,8 @@ c_obj = Cls()
 
 s1 = f'{c_obj!r}' #@
 """,
-            "<__main__.Cls",
+            # The repr of an instance is not known statically.
+            None,
         ),
         (
             "s1 = f'{5}' #@",
@@ -8124,7 +8162,7 @@ def test_joined_str_returns_string(source, expected) -> None:
     assert len(inferred) == 1
     if expected:
         assert isinstance(inferred[0], nodes.Const)
-        inferred[0].value.startswith(expected)
+        assert inferred[0].value.startswith(expected)
     else:
         assert inferred[0] is Uninferable
 
