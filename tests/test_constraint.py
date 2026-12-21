@@ -2776,3 +2776,39 @@ def test_length_without_len_and_stale_literal() -> None:
     """)
 
     assert node.inferred() == [Uninferable]
+
+
+@pytest.mark.xfail(
+    reason="A loop that unpacks pairs gives each class the values of every pair"
+)
+def test_length_drops_value_of_another_class() -> None:
+    """Test that narrowing does not leave a value that belongs to another class.
+
+    ``cls`` and ``data`` are inferred separately, so the list of colors is also
+    seen as a value of ``Basket.data``. It is the only one longer than 3, so it
+    is the only one left after the condition.
+    """
+    node = builder.extract_node("""
+    class Basket:
+        def __init__(self):
+            self.data = None
+
+        def show(self):
+            for fruits in self.data:
+                if len(fruits) > 3:
+                    fruits  #@
+
+    class Colors:
+        def __init__(self):
+            self.data = None
+
+    pairs = [
+        (Basket, [("apple", "banana", "cherry")]),
+        (Colors, [["red", "green", "blue", "pink", "gold"]]),
+    ]
+    for cls, data in pairs:
+        obj = cls()
+        obj.data = data
+    """)
+
+    assert node.inferred() == [Uninferable]
