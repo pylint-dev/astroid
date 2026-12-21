@@ -284,6 +284,10 @@ class EqualityConstraint(Constraint):
 class LengthConstraint(Constraint):
     """Represents a "len(x) == n" constraint, one with another comparison, or
     a bare "len(x)".
+
+    Known limitation: after a comparison that is not an equality, a value that
+    was wrongly inferred can be the only one left, with a length that the code
+    does not expect. See test_length_drops_value_of_another_class.
     """
 
     def __init__(
