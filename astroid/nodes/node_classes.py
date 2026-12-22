@@ -108,6 +108,27 @@ def unpack_infer(stmt, context: InferenceContext | None = None):
     return {"node": stmt, "context": context}
 
 
+def _possible_truths(node: NodeNG, context: InferenceContext | None) -> set[bool]:
+    """Return the truthiness that the value of ``node`` can have."""
+    if isinstance(node, BoolOp):
+        # Its inferred values may not tell, see ``BoolOp.bool_value``.
+        bool_value = node.bool_value(context)
+        if isinstance(bool_value, util.UninferableBase):
+            return {True, False}
+        return {bool_value}
+    truths: set[bool] = set()
+    try:
+        for value in node.infer(context=copy_context(context)):
+            bool_value = value.bool_value()
+            if isinstance(bool_value, util.UninferableBase):
+                return {True, False}
+            truths.add(bool_value)
+    except InferenceError:
+        return {True, False}
+    # Nothing inferred: unknown.
+    return truths or {True, False}
+
+
 def are_exclusive(stmt1, stmt2, exceptions: list[str] | None = None) -> bool:
     """return true if the two given statements are mutually exclusive
 
@@ -1625,6 +1646,32 @@ class BoolOp(NodeNG):
     def op_precedence(self) -> int:
         return OP_PRECEDENCE[self.op]
 
+    def bool_value(
+        self, context: InferenceContext | None = None
+    ) -> bool | util.UninferableBase:
+        """Determine the truthiness of the result of the operation.
+
+        It can be known when the result is not: whatever ``apple`` is,
+        ``apple and 0`` is false, since it is ``apple`` only when ``apple`` is
+        false. Likewise, ``apple or 1`` is true.
+        """
+        # The truthiness that stops the evaluation: true for ``or``, false for
+        # ``and``.
+        settling = self.op == "or"
+        outcomes: set[bool] = set()
+        for operand in self.values[:-1]:
+            truths = _possible_truths(operand, context)
+            if settling in truths:
+                outcomes.add(settling)
+            if (not settling) not in truths:
+                # Every value of this operand stops the evaluation.
+                break
+        else:
+            outcomes |= _possible_truths(self.values[-1], context)
+        if len(outcomes) == 1:
+            return outcomes.pop()
+        return util.Uninferable
+
     @decorators.raise_if_nothing_inferred
     @decorators.path_wrapper
     def _infer(
@@ -3104,29 +3151,11 @@ class IfExp(NodeNG):
         lhs_context = copy_context(context)
         rhs_context = copy_context(context)
 
-        # Infer bool condition. Stop inferring if in doubt and fallback to
-        # evaluating both branches.
-        condition: bool | None = None
-        try:
-            for test in self.test.infer(context=context.clone()):
-                if isinstance(test, util.UninferableBase):
-                    condition = None
-                    break
-                test_bool_value = test.bool_value()
-                if isinstance(test_bool_value, util.UninferableBase):
-                    condition = None
-                    break
-                if condition is None:
-                    condition = test_bool_value
-                elif test_bool_value != condition:
-                    condition = None
-                    break
-        except InferenceError:
-            condition = None
-
-        if condition is True or condition is None:
+        # Infer the truthiness of the condition: in doubt, both branches.
+        truths = _possible_truths(self.test, context)
+        if True in truths:
             yield from self.body.infer(context=lhs_context)
-        if condition is False or condition is None:
+        if False in truths:
             yield from self.orelse.infer(context=rhs_context)
 
 
@@ -4379,6 +4408,13 @@ class UnaryOp(_base_nodes.OperatorNode):
     ]:
         """Infer what an UnaryOp should return when evaluated."""
         from astroid.nodes import ClassDef  # pylint: disable=import-outside-toplevel
+
+        if self.op == "not" and isinstance(self.operand, BoolOp):
+            # Its truthiness can be known when its value is not.
+            bool_value = self.operand.bool_value(context)
+            if not isinstance(bool_value, util.UninferableBase):
+                yield const_factory(not bool_value)
+                return InferenceErrorInfo(node=self, context=context)
 
         for operand in self.operand.infer(context):
             try:
