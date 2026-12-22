@@ -1747,10 +1747,13 @@ class Call(NodeNG):
         if context is not None:
             callcontext.extra_context = self._populate_context_lookup(context.clone())
 
+        uncertain = False
         for callee in self.func.infer(context):
             if isinstance(callee, util.UninferableBase):
                 yield callee
                 continue
+            if self._is_uncertain_factory_call(callee):
+                uncertain = True
             try:
                 if hasattr(callee, "infer_call_result"):
                     callcontext.callcontext = CallContext(
@@ -1761,7 +1764,42 @@ class Call(NodeNG):
                     )
             except InferenceError:
                 continue
+        if uncertain:
+            # A subclass may bind the same attribute to another class.
+            yield util.Uninferable
         return InferenceErrorInfo(node=self, context=context)
+
+    def _is_uncertain_factory_call(self, callee: InferenceResult) -> bool:
+        """Whether a subclass may replace the class this call creates.
+
+        ``self.factory()`` in a method is uncertain when ``factory`` resolves to a
+        class: a subclass can override the attribute, so the base class result may not
+        be the one that runs (see pylint-dev/astroid#3210). The same holds for
+        ``cls.factory()`` in a classmethod. Other calls keep their precise result:
+        ``Reader().factory()``, ``Reader.factory()``, ``Data()``, and calls to methods.
+        So do name-mangled attributes (``self.__factory()``), which a subclass cannot
+        override, and ``self.__class__()``, which is as precise as ``self`` itself.
+        """
+        # pylint: disable=import-outside-toplevel
+        from astroid.nodes import ClassDef, FunctionDef
+
+        if not isinstance(callee, ClassDef):
+            return False
+        func = self.func
+        if not isinstance(func, Attribute) or not isinstance(func.expr, Name):
+            return False
+        if func.attrname.startswith("__"):
+            return False
+        # Lookup is position-aware: after ``self = other`` it finds the assignment.
+        _, assigns = func.expr.lookup(func.expr.name)
+        arguments = assigns[0].parent if assigns else None
+        if not isinstance(arguments, Arguments):
+            return False
+        method = arguments.parent
+        if not isinstance(method, FunctionDef) or not method.is_bound():
+            return False
+        positional = [*(arguments.posonlyargs or ()), *(arguments.args or ())]
+        return bool(positional) and positional[0] is assigns[0]
 
     def _populate_context_lookup(self, context: InferenceContext | None):
         """Allows context to be saved for later for inference inside a function."""

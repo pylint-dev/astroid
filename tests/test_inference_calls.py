@@ -543,3 +543,319 @@ def test_chained_attribute_inherited() -> None:
     assert len(inferred) == 1
     assert isinstance(inferred[0], nodes.Const)
     assert inferred[0].value == 42
+
+
+def _is_instance_of(node: object, name: str) -> bool:
+    return isinstance(node, bases.Instance) and node._proxied.name == name
+
+
+def test_overridable_factory_call_is_uncertain() -> None:
+    """A factory class attribute called through self may be overridden (#3210).
+
+    The base class result is kept, and Uninferable is added after it.
+    """
+    node = builder.extract_node("""
+    class Data:
+        pass
+
+    class SpecialData(Data):
+        pass
+
+    class Reader:
+        data_class = Data
+
+        def __init__(self):
+            self.data_class()  #@
+
+    class SpecialReader(Reader):
+        data_class = SpecialData
+    """)
+    assert isinstance(node, nodes.NodeNG)
+    inferred = node.inferred()
+    assert len(inferred) == 2
+    assert _is_instance_of(inferred[0], "Data")
+    assert inferred[1] is Uninferable
+
+
+def test_overridable_factory_attribute_in_header_example() -> None:
+    """The issue example: the attribute reaches another class (#3210).
+
+    Header.process sees Data (the base class result) and Uninferable. Pylint skips
+    an owner list that contains Uninferable when ignore-on-opaque-inference is set.
+    """
+    node = builder.extract_node("""
+    class Header:
+        def process(self):
+            self.data  #@
+
+    class Data:
+        pass
+
+    class SpecialData(Data):
+        def __init__(self):
+            self.is_multiline = True
+
+    class Reader:
+        header_class = Header
+        data_class = Data
+
+        def __init__(self):
+            self.header = self.header_class()
+            self.data = self.data_class()
+            self.header.data = self.data
+
+    class SpecialReader(Reader):
+        data_class = SpecialData
+    """)
+    assert isinstance(node, nodes.NodeNG)
+    inferred = node.inferred()
+    assert len(inferred) == 2
+    assert _is_instance_of(inferred[0], "Data")
+    assert inferred[1] is Uninferable
+
+
+def test_overridable_factory_bound_to_subclass_keeps_subclass() -> None:
+    """Inference through a subclass instance keeps the subclass result first."""
+    node = builder.extract_node("""
+    class Data:
+        pass
+
+    class SpecialData(Data):
+        pass
+
+    class Reader:
+        data_class = Data
+
+        def __init__(self):
+            self.data = self.data_class()
+
+    class SpecialReader(Reader):
+        data_class = SpecialData
+
+    SpecialReader().data  #@
+    """)
+    assert isinstance(node, nodes.NodeNG)
+    inferred = node.inferred()
+    assert len(inferred) == 2
+    assert _is_instance_of(inferred[0], "SpecialData")
+    assert inferred[1] is Uninferable
+
+
+def test_overridable_factory_classmethod_is_uncertain() -> None:
+    """cls.factory() in a classmethod is overridable the same way."""
+    node = builder.extract_node("""
+    class Data:
+        pass
+
+    class Reader:
+        data_class = Data
+
+        @classmethod
+        def make(cls):
+            cls.data_class()  #@
+    """)
+    assert isinstance(node, nodes.NodeNG)
+    inferred = node.inferred()
+    assert len(inferred) == 2
+    assert _is_instance_of(inferred[0], "Data")
+    assert inferred[1] is Uninferable
+
+
+def test_overridable_factory_in_closure_is_uncertain() -> None:
+    """A call in a nested function still goes through the method's receiver."""
+    node = builder.extract_node("""
+    class Data:
+        pass
+
+    class Reader:
+        data_class = Data
+
+        def method(self):
+            def inner():
+                return self.data_class()
+            return inner()
+
+    Reader().method()  #@
+    """)
+    assert isinstance(node, nodes.NodeNG)
+    inferred = node.inferred()
+    assert len(inferred) == 2
+    assert _is_instance_of(inferred[0], "Data")
+    assert inferred[1] is Uninferable
+
+
+def test_overridable_factory_instance_attribute_is_uncertain() -> None:
+    """An attribute assigned on the instance is overridable through __init__."""
+    node = builder.extract_node("""
+    class Data:
+        pass
+
+    class Reader:
+        def __init__(self):
+            self.factory = Data
+
+        def build(self):
+            self.factory()  #@
+    """)
+    assert isinstance(node, nodes.NodeNG)
+    inferred = node.inferred()
+    assert len(inferred) == 2
+    assert _is_instance_of(inferred[0], "Data")
+    assert inferred[1] is Uninferable
+
+
+def test_direct_instance_or_class_factory_call_is_precise() -> None:
+    """Calls on a directly built object or the class name are exact."""
+    nodes_ = builder.extract_node("""
+    class Data:
+        pass
+
+    class Reader:
+        data_class = Data
+
+    Reader().data_class()  #@
+    Reader.data_class()  #@
+    Data()  #@
+    """)
+    for node in nodes_:
+        assert isinstance(node, nodes.NodeNG)
+        inferred = node.inferred()
+        assert len(inferred) == 1
+        assert _is_instance_of(inferred[0], "Data")
+
+
+def test_method_call_without_override_is_precise() -> None:
+    """self.method() for an ordinary method keeps its single result."""
+    node = builder.extract_node("""
+    class Data:
+        pass
+
+    class Reader:
+        def make(self):
+            return Data()
+
+        def run(self):
+            self.make()  #@
+    """)
+    assert isinstance(node, nodes.NodeNG)
+    inferred = node.inferred()
+    assert len(inferred) == 1
+    assert _is_instance_of(inferred[0], "Data")
+
+
+def test_private_factory_attribute_is_precise() -> None:
+    """A name-mangled attribute cannot be overridden by a subclass."""
+    node = builder.extract_node("""
+    class Data:
+        pass
+
+    class Reader:
+        __data_class = Data
+
+        def make(self):
+            self.__data_class()  #@
+    """)
+    assert isinstance(node, nodes.NodeNG)
+    inferred = node.inferred()
+    assert len(inferred) == 1
+    assert _is_instance_of(inferred[0], "Data")
+
+
+def test_dunder_class_call_is_precise() -> None:
+    """self.__class__() is as precise as self, so copies keep their type."""
+    node = builder.extract_node("""
+    class Reader:
+        def copy(self):
+            self.__class__()  #@
+    """)
+    assert isinstance(node, nodes.NodeNG)
+    inferred = node.inferred()
+    assert len(inferred) == 1
+    assert _is_instance_of(inferred[0], "Reader")
+
+
+def test_factory_through_staticmethod_or_other_argument_is_precise() -> None:
+    """Only the receiver of a method (its first argument) is uncertain."""
+    nodes_ = builder.extract_node("""
+    class Data:
+        pass
+
+    class Reader:
+        data_class = Data
+
+        @staticmethod
+        def make(holder):
+            return holder.data_class()
+
+        def other(self, holder):
+            return holder.data_class()
+
+    Reader.make(Reader)  #@
+    Reader().other(Reader)  #@
+    """)
+    for node in nodes_:
+        assert isinstance(node, nodes.NodeNG)
+        inferred = node.inferred()
+        assert len(inferred) == 1
+        assert _is_instance_of(inferred[0], "Data")
+
+
+def test_factory_through_keyword_only_argument_is_precise() -> None:
+    """A method that takes only ``*args`` has no named receiver."""
+    node = builder.extract_node("""
+    class Data:
+        pass
+
+    class Reader:
+        data_class = Data
+
+        def make(*args, holder):
+            return holder.data_class()
+
+    Reader().make(holder=Reader)  #@
+    """)
+    assert isinstance(node, nodes.NodeNG)
+    inferred = node.inferred()
+    assert len(inferred) == 1
+    assert _is_instance_of(inferred[0], "Data")
+
+
+def test_factory_through_rebound_or_module_name_is_precise() -> None:
+    """A name that is reassigned, or a module-level name, is not the receiver."""
+    nodes_ = builder.extract_node("""
+    class Data:
+        pass
+
+    class Reader:
+        data_class = Data
+
+        def rebind(self):
+            self = Reader()
+            self.data_class()  #@
+
+    obj = Reader()
+    obj.data_class()  #@
+    """)
+    for node in nodes_:
+        assert isinstance(node, nodes.NodeNG)
+        inferred = node.inferred()
+        assert len(inferred) == 1
+        assert _is_instance_of(inferred[0], "Data")
+
+
+def test_factory_through_lambda_receiver_is_precise() -> None:
+    """A lambda's first argument is not a method receiver."""
+    node = builder.extract_node("""
+    class Data:
+        pass
+
+    class Reader:
+        data_class = Data
+        build = lambda self: self.data_class()
+
+    Reader.build(Reader())  #@
+    """)
+    assert isinstance(node, nodes.NodeNG)
+    inferred = node.inferred()
+    assert len(inferred) == 1
+    assert _is_instance_of(inferred[0], "Data")
