@@ -1,0 +1,1 @@
+Make the Pydantic dataclass field fallback test independent of whether Pydantic is installed.
