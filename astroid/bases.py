@@ -385,7 +385,19 @@ class Instance(BaseInstance):
         context: InferenceContext,
         method: SuccessfulInferenceResult,
     ) -> Generator[InferenceResult]:
-        return method.infer_call_result(self, context)
+        if (
+            operator.endswith("=")
+            and isinstance(method, nodes.FunctionDef)
+            and method.root().name == "builtins"
+        ):
+            # The in-place methods of builtin types (list.__iadd__,
+            # set.__ior__, dict.__ior__, ...) mutate and return the
+            # instance itself, so the result keeps the type of subclasses.
+            # ``operator`` only ends with "=" when the in-place method
+            # itself was found, not on the fallback to the binary method.
+            yield self
+            return
+        yield from method.infer_call_result(self, context)
 
     def __repr__(self) -> str:
         return f"<Instance of {self._proxied.root().name}.{self._proxied.name} at 0x{id(self)}>"
