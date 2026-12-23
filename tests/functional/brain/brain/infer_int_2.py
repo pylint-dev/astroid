@@ -1,0 +1,5 @@
+int(s='')  # inferred: Instance(name='int')
+int('2.5')  # inferred: Const(value=0)
+int('something else')  # inferred: Const(value=0)
+int(unknown)  # inferred: Instance(name='int')
+int(b'a')  # inferred: Const(value=0)
