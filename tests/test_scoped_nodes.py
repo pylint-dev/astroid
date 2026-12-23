@@ -31,6 +31,7 @@ from astroid import (
 )
 from astroid.bases import BoundMethod, Generator, Instance, UnboundMethod
 from astroid.const import PY312_PLUS, WIN32
+from astroid.context import InferenceContext
 from astroid.exceptions import (
     AstroidBuildingError,
     AttributeInferenceError,
@@ -3130,3 +3131,112 @@ class TestFrameNodes:
 
         assert module.body[1].value.locals["x"][0].frame() == module
         assert module.body[1].value.locals["x"][0].frame() == module
+
+
+class TestAncestorsCache:
+    """``ClassDef.ancestors()`` keeps its answer when every caller gets the same one."""
+
+    @staticmethod
+    def _cat() -> nodes.ClassDef:
+        return builder.extract_node("""
+        class Animal: ...
+        class Pet(Animal): ...
+        class Cat(Pet): ...  #@
+        """)
+
+    @staticmethod
+    def _names(klass: nodes.ClassDef, **kwargs: Any) -> list[str]:
+        return [ancestor.name for ancestor in klass.ancestors(**kwargs)]
+
+    def test_second_call_is_served_from_the_cache(self) -> None:
+        cat = self._cat()
+        assert cat._ancestors_cache is None
+        assert self._names(cat) == ["Pet", "Animal", "object"]
+        assert cat._ancestors_cache is not None
+        with patch.object(cat.bases[0], "infer") as infer_base:
+            assert self._names(cat) == ["Pet", "Animal", "object"]
+        infer_base.assert_not_called()
+
+    def test_direct_ancestors_are_not_cached(self) -> None:
+        cat = self._cat()
+        assert self._names(cat, recurs=False) == ["Pet"]
+        assert cat._ancestors_cache is None
+
+    def test_unfinished_iteration_is_not_cached(self) -> None:
+        cat = self._cat()
+        assert next(cat.ancestors()).name == "Pet"
+        assert cat._ancestors_cache is None
+
+    def test_new_bases_are_seen(self) -> None:
+        cat = self._cat()
+        assert self._names(cat) == ["Pet", "Animal", "object"]
+        cat.bases = [cat.bases[0].root()["Animal"]]
+        assert self._names(cat) == ["Animal", "object"]
+        cat.bases.append(builder.extract_node("int"))
+        assert self._names(cat) == ["Animal", "object", "int"]
+
+    def test_context_in_use_does_not_fill_the_cache(self) -> None:
+        cat = self._cat()
+        context = InferenceContext()
+        context.path.add((cat, None))
+        assert self._names(cat, context=context) == ["Pet", "Animal", "object"]
+        assert cat._ancestors_cache is None
+
+    def test_spent_budget_does_not_fill_the_cache(self) -> None:
+        cat = self._cat()
+        context = InferenceContext()
+        context.nodes_inferred = context.max_inferred + 1
+        self._names(cat, context=context)
+        assert cat._ancestors_cache is None
+
+    def test_spent_budget_is_not_served_from_the_cache(self) -> None:
+        cat = self._cat()
+        assert self._names(cat) == ["Pet", "Animal", "object"]
+        context = InferenceContext()
+        context.nodes_inferred = context.max_inferred + 1
+        with patch.object(cat.bases[0], "infer", return_value=iter(())) as infer_base:
+            assert self._names(cat, context=context) == []
+        infer_base.assert_called_once()
+
+    def test_nothing_is_kept_while_a_module_is_built(self) -> None:
+        cat = self._cat()
+        with AstroidManager().building():
+            assert self._names(cat) == ["Pet", "Animal", "object"]
+        assert cat._ancestors_cache is None
+        assert AstroidManager.builds_in_progress == 0
+
+    def test_cache_is_not_served_while_a_module_is_built(self) -> None:
+        cat = self._cat()
+        assert self._names(cat) == ["Pet", "Animal", "object"]
+        with AstroidManager().building():
+            with patch.object(
+                cat.bases[0], "infer", return_value=iter(())
+            ) as infer_base:
+                assert self._names(cat) == []
+        infer_base.assert_called_once()
+
+    def test_deep_hierarchy_fits_in_the_recursion_limit(self) -> None:
+        """The walk must not take more than one frame per class of a chain."""
+        depth = 600
+        module = builder.parse(
+            "class Level0: ...\n"
+            + "\n".join(
+                f"class Level{index}(Level{index - 1}): ..."
+                for index in range(1, depth)
+            )
+        )
+        assert len(self._names(module[f"Level{depth - 1}"])) == depth
+
+    def test_class_made_by_a_function_is_not_cached(self) -> None:
+        kitten, cat = builder.extract_node("""
+        def make_pet(base):
+            class Cat(base): ...
+            return Cat
+        class Kitten(make_pet(int)): ...  #@
+        Kitten.__bases__[0]  #@
+        """)
+        cat = next(cat.infer())
+        assert self._names(cat) == []
+        assert cat._ancestors_cache is None
+        assert self._names(kitten) == ["Cat"]
+        assert kitten._ancestors_cache is None
