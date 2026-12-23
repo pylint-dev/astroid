@@ -131,7 +131,23 @@ class AstroidManager:
 
     @prefer_stubs.setter
     def prefer_stubs(self, value: bool) -> None:
+        if value == self.prefer_stubs:
+            return
+
         AstroidManager.brain["prefer_stubs"] = value
+        # Only the modules found by name can be found again with the new setting
+        for (modname, _), found in self._mod_file_cache.items():
+            if modname != "builtins" and not isinstance(found, AstroidImportError):
+                self.astroid_cache.pop(modname, None)
+        self._invalidate_inference_caches()
+
+    @staticmethod
+    def _invalidate_inference_caches() -> None:
+        # pylint: disable-next=import-outside-toplevel
+        from astroid.inference_tip import clear_inference_tip_cache
+
+        clear_inference_tip_cache()
+        _invalidate_cache()  # inference context cache
 
     def visit_transforms(self, node: nodes.NodeNG) -> InferenceResult:
         """Visit the transforms and apply them to the given *node*."""
@@ -475,7 +491,6 @@ class AstroidManager:
         # pylint: disable=import-outside-toplevel
         from astroid.brain.helpers import register_all_brains
         from astroid.builder import _CONSTANT_ROOTS, _extract_constant_node
-        from astroid.inference_tip import clear_inference_tip_cache
         from astroid.interpreter._import.spec import (
             _find_spec,
             _is_setuptools_namespace,
@@ -484,8 +499,7 @@ class AstroidManager:
         from astroid.nodes._base_nodes import LookupMixIn
         from astroid.nodes.scoped_nodes import ClassDef
 
-        clear_inference_tip_cache()
-        _invalidate_cache()  # inference context cache
+        self._invalidate_inference_caches()
 
         self.astroid_cache.clear()
         self._mod_file_cache.clear()

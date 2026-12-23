@@ -1,0 +1,6 @@
+Changing ``AstroidManager.prefer_stubs`` now reloads the modules that were
+found by name and clears inference results, so that the previous choice
+between a source file and its stub is not reused. Modules that astroid
+cannot find again by name, such as the ones built from a string, are kept.
+
+Refs #3439

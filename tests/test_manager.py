@@ -277,6 +277,90 @@ class AstroidManagerTest(resources.SysPathSetup, unittest.TestCase):
         self.assertFalse(module.is_stub)
         self.assertNotIn("value", module.locals)
 
+    def test_unchanged_prefer_stubs_preserves_cache(self) -> None:
+        with mock.patch.dict(manager.AstroidManager.brain, prefer_stubs=False):
+            module = self.manager.ast_from_module_name("unittest")
+            self.manager.prefer_stubs = False
+            cached = self.manager.ast_from_module_name("unittest")
+        self.assertIs(cached, module)
+
+    def test_prefer_stubs_replaces_modules_found_by_name(self) -> None:
+        modname = "cached_preference_module"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(
+                os.path.join(tmpdir, f"{modname}.py"), "w", encoding="utf-8"
+            ) as source:
+                source.write("source = True\n")
+            with open(
+                os.path.join(tmpdir, f"{modname}.pyi"), "w", encoding="utf-8"
+            ) as stub:
+                stub.write("stub: bool\n")
+            with (
+                resources.augmented_sys_path([tmpdir]),
+                mock.patch.dict(manager.AstroidManager.brain, prefer_stubs=False),
+            ):
+                source_module = self.manager.ast_from_module_name(modname)
+                self.manager.prefer_stubs = True
+                stub_module = self.manager.ast_from_module_name(modname)
+                self.manager.prefer_stubs = False
+                restored_module = self.manager.ast_from_module_name(modname)
+        self.assertFalse(source_module.is_stub)
+        self.assertTrue(stub_module.is_stub)
+        self.assertFalse(restored_module.is_stub)
+
+    def test_prefer_stubs_keeps_builtins_found_by_name(self) -> None:
+        with mock.patch.dict(manager.AstroidManager.brain, prefer_stubs=False):
+            module = self.manager.ast_from_module_name("builtins", use_cache=False)
+            self.manager.prefer_stubs = True
+        self.assertIs(self.manager.builtins_module, module)
+
+    def test_prefer_stubs_keeps_modules_not_found_by_name(self) -> None:
+        modname = "virtual_module"
+        with mock.patch.dict(manager.AstroidManager.brain, prefer_stubs=False):
+            with self.assertRaises(AstroidImportError):
+                self.manager.ast_from_module_name(modname)
+            module = self.manager.ast_from_string("value = 1", modname)
+            self.manager.prefer_stubs = True
+            cached = self.manager.ast_from_module_name(modname)
+        self.assertIs(cached, module)
+
+    def test_prefer_stubs_invalidates_dependent_inference(self) -> None:
+        dependency = "cached_inference_dependency"
+        consumer = "cached_inference_consumer"
+        global_manager = astroid.MANAGER
+        self.addCleanup(global_manager.clear_cache)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(
+                os.path.join(tmpdir, f"{dependency}.py"), "w", encoding="utf-8"
+            ) as source:
+                source.write("value = 1\n")
+            with open(
+                os.path.join(tmpdir, f"{dependency}.pyi"), "w", encoding="utf-8"
+            ) as stub:
+                stub.write('value = "stub"\n')
+
+            with (
+                resources.augmented_sys_path([tmpdir]),
+                mock.patch.dict(manager.AstroidManager.brain, prefer_stubs=False),
+            ):
+                consumer_module = global_manager.ast_from_string(
+                    f"import {dependency}\n"
+                    f"result = {dependency}.value + {dependency}.value\n",
+                    consumer,
+                )
+                expression = consumer_module.body[1].value
+                assert isinstance(expression, nodes.BinOp)
+                source_result = next(expression.infer())
+
+                global_manager.prefer_stubs = True
+                stub_result = next(expression.infer())
+
+        self.assertIsInstance(source_result, nodes.Const)
+        self.assertEqual(source_result.value, 2)
+        self.assertIsInstance(stub_result, nodes.Const)
+        self.assertEqual(stub_result.value, "stubstub")
+
     def test_c_module_load_error_is_wrapped(self) -> None:
         module_spec = spec.ModuleSpec("broken_builtin", spec.ModuleType.C_BUILTIN)
         with mock.patch.object(
