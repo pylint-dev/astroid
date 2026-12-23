@@ -65,7 +65,9 @@ class TransformVisitor:
                 # if the transformation function returns something, it's
                 # expected to be a replacement for the node
                 if ret is not None:
-                    _invalidate_cache()
+                    if ret is not node:
+                        # Only a replaced node can outdate what was inferred.
+                        _invalidate_cache()
                     node = ret
                     if ret.__class__ != cls:
                         # Can no longer apply the rest of the transforms.
