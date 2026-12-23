@@ -475,6 +475,31 @@ class FunctionModelTest(unittest.TestCase):
         self.assertEqual(len(args), 2)
         self.assertEqual([arg.name for arg in args], ["self", "type"])
 
+    def test___get___signature_does_not_depend_on_the_function(self) -> None:
+        """The parameters are those of ``__get__``, and *type* is optional.
+
+        Regression test for https://github.com/pylint-dev/pylint/issues/7736
+        """
+        ast_nodes = builder.extract_node("""
+        def no_argument(): return 42
+        def several(self, a, /, b, *args, c, **kwargs): return b
+        class A:
+            def method(self, a): return a
+        no_argument.__get__ #@
+        several.__get__ #@
+        A.method.__get__ #@
+        A().method.__get__ #@
+        """)
+        for node in ast_nodes:
+            with self.subTest(node=node.as_string()):
+                [inferred] = node.inferred()
+                assert isinstance(inferred, astroid.BoundMethod)
+                assert inferred.name == "__get__"
+                assert inferred.implicit_parameters() == 0
+                arguments = inferred.args
+                assert [arg.name for arg in arguments.arguments] == ["self", "type"]
+                assert arguments.default_value("type").value is None
+
     def test__get__and_positional_only_args(self):
         node = builder.extract_node("""
         def test(self, a, b, /, c): return a + b + c
