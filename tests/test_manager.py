@@ -224,6 +224,24 @@ class AstroidManagerTest(resources.SysPathSetup, unittest.TestCase):
         self.assertIn("source", module.locals)
         self.assertNotIn("stub", module.locals)
 
+    def test_ast_from_file_builds_both_python_source_and_pyi(self) -> None:
+        modname = "module_with_source_and_stub"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            source_path = os.path.join(tmpdir, f"{modname}.py")
+            stub_path = os.path.join(tmpdir, f"{modname}.pyi")
+            with open(source_path, "w", encoding="utf-8") as source:
+                source.write("source = True\n")
+            with open(stub_path, "w", encoding="utf-8") as stub:
+                stub.write("stub: bool\n")
+            source_module = self.manager.ast_from_file(source_path, modname)
+            stub_module = self.manager.ast_from_file(stub_path, modname)
+            cached = self.manager.ast_from_module_name(modname)
+        self.assertFalse(source_module.is_stub)
+        self.assertIn("source", source_module.locals)
+        self.assertTrue(stub_module.is_stub)
+        self.assertIn("stub", stub_module.locals)
+        self.assertIs(cached, source_module)
+
     def test_pyi_is_preferred_over_python_source_when_stubs_preferred(self) -> None:
         modname = "preferred_stub"
         with tempfile.TemporaryDirectory() as tmpdir:
