@@ -1796,6 +1796,26 @@ def _class_type(
     # XXX we have to store ancestors in case we have an ancestor loop
     if klass._type is not None:
         return klass._type
+    if klass in _CLASS_TYPE_IN_PROGRESS:
+        # Inferring the bases of the class led back to its own type, for
+        # example through ``cls`` in one of its methods. Answer without
+        # caching, instead of recursing until the stack runs out.
+        return "class"
+    _CLASS_TYPE_IN_PROGRESS.add(klass)
+    try:
+        return _compute_class_type(klass, ancestors, context)
+    finally:
+        _CLASS_TYPE_IN_PROGRESS.discard(klass)
+
+
+_CLASS_TYPE_IN_PROGRESS: set[ClassDef] = set()
+
+
+def _compute_class_type(
+    klass: ClassDef,
+    ancestors: set[str] | None,
+    context: InferenceContext | None,
+) -> Literal["class", "exception", "metaclass"]:
     if _is_metaclass(klass, context=context):
         klass._type = "metaclass"
     elif klass.name.endswith("Exception"):

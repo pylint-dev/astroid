@@ -1,0 +1,6 @@
+Finding whether a class is a metaclass no longer starts over each time the
+inference of its bases leads back to the class itself, for example through
+``cls`` in one of its methods. It used to recurse until the stack ran out,
+which made PyPy crash with ``TypeError: couldn't record exception context``.
+
+Refs pylint-dev/pylint#5408
