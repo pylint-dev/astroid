@@ -1,0 +1,6 @@
+The name bound by ``except ... as exc:`` in the ``__init__.py`` of a package no
+longer hides a submodule with the same name. ``package.exc.MyError`` was looked
+up on the caught exception, which made pylint emit a wrong ``no-member``.
+
+Refs #9997
+Refs pylint-dev/pylint#2856

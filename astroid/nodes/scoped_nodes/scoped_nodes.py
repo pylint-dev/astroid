@@ -14,6 +14,7 @@ import io
 import itertools
 import os
 from collections.abc import Generator, Iterable, Iterator, Sequence
+from contextlib import suppress
 from functools import cached_property, lru_cache
 from typing import TYPE_CHECKING, ClassVar, Literal, NoReturn, Self
 
@@ -185,6 +186,13 @@ def _infer_last(
     for b in arg.infer(context=context.clone()):
         res = b
     return res
+
+
+def _is_except_handler_name(node: NodeNG) -> bool:
+    """Whether the node is the ``exc`` of an ``except Error as exc:``."""
+    return isinstance(node, node_classes.AssignName) and isinstance(
+        node.parent, node_classes.ExceptHandler
+    )
 
 
 class Module(LocalsDictNodeNG):
@@ -365,6 +373,10 @@ class Module(LocalsDictNodeNG):
                 result.append(main_const)
         elif not ignore_locals and name_in_locals:
             result = self.locals[name]
+            if self.package and all(_is_except_handler_name(node) for node in result):
+                # The name is unbound after the handler, so it does not hide a submodule
+                with suppress(AstroidBuildingError, SyntaxError):
+                    result = [self.import_module(name, relative_only=True)]
         elif self.package:
             try:
                 result = [self.import_module(name, relative_only=True)]
