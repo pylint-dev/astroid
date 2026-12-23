@@ -417,6 +417,8 @@ class FunctionModel(ObjectModel):
 
     @property
     def attr___get__(self):
+        from astroid import builder  # pylint: disable=import-outside-toplevel
+
         func = self._instance
 
         if self._is_builtin_func():
@@ -493,50 +495,13 @@ class FunctionModel(ObjectModel):
                 proxy = bases.UnboundMethod(new_func)
                 yield bases.BoundMethod(proxy=proxy, bound=cls)
 
-            @property
-            def args(self):
-                """Overwrite the underlying args to match those of the underlying func.
+        # The parameters are those of ``function.__get__``, not those of *func*.
+        node: nodes.FunctionDef = builder.extract_node(
+            """def __get__(self, type=None): return self"""
+        )
+        node.parent = AstroidManager().builtins_module["object"]
 
-                Usually the underlying *func* is a function/method, as in:
-
-                    def test(self):
-                        pass
-
-                This has only the *self* parameter but when we access test.__get__
-                we get a new object which has two parameters, *self* and *type*.
-                """
-                nonlocal func
-                arguments = nodes.Arguments(
-                    parent=func.args.parent, vararg=None, kwarg=None
-                )
-
-                positional_or_keyword_params = func.args.args.copy()
-                positional_or_keyword_params.append(
-                    nodes.AssignName(
-                        name="type",
-                        lineno=0,
-                        col_offset=0,
-                        parent=arguments,
-                        end_lineno=None,
-                        end_col_offset=None,
-                    )
-                )
-
-                positional_only_params = func.args.posonlyargs.copy()
-
-                arguments.postinit(
-                    args=positional_or_keyword_params,
-                    posonlyargs=positional_only_params,
-                    defaults=[],
-                    kwonlyargs=[],
-                    kw_defaults=[],
-                    annotations=[],
-                    kwonlyargs_annotations=[],
-                    posonlyargs_annotations=[],
-                )
-                return arguments
-
-        return DescriptorBoundMethod(proxy=self._instance, bound=self._instance)
+        return DescriptorBoundMethod(proxy=node, bound=func)
 
     # Function-specific attributes.
     @property
