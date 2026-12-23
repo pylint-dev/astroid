@@ -296,20 +296,29 @@ class _CompoundConstraint(Constraint):
         """Return a new constraint for node if expr matches an "x and y" or
         "x or y" pattern.
 
-        Return None if expr is not a supported boolean expression, or if any
-        operand does not match a constraint pattern.
+        When every operand is known to hold, the ones that do not match a
+        constraint pattern are ignored. Otherwise a single one of them prevents
+        any conclusion, and None is returned.
         """
         if not (isinstance(expr, nodes.BoolOp) and expr.op in {"and", "or"}):
             return None
 
+        strict = cls._is_strict(expr.op, negate)
         children: list[Constraint] = []
         for value in expr.values:
             matches = list(_match_constraint(node, value, negate))
-            if not matches:
+            if not matches and not strict:
                 return None
             children.extend(matches)
+        if not children:
+            return None
 
         return cls(node=node, op=expr.op, children=children, negate=negate)
+
+    @staticmethod
+    def _is_strict(op: str, negate: bool) -> bool:
+        """Return True if every operand holds: "x and y", or not "x or y"."""
+        return (op == "and") ^ negate
 
     def satisfied_by(
         self, inferred: InferenceResult, context: InferenceContext
@@ -326,8 +335,7 @@ class _CompoundConstraint(Constraint):
             constraint.satisfied_by(inferred, context) for constraint in self.children
         )
 
-        strict = (self.op == "and") ^ self.negate
-        return all(results) if strict else any(results)
+        return all(results) if self._is_strict(self.op, self.negate) else any(results)
 
 
 def get_constraints(

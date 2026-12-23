@@ -1570,17 +1570,9 @@ def test_compound_constraint_with_uninferable_child(condition: str) -> None:
 @pytest.mark.parametrize(
     ("condition", "value"),
     (
-        pytest.param("not x and y", 3, id="and"),
-        pytest.param(
-            "x is not None and (not x and y)",
-            3,
-            id="nested-and-inner",
-        ),
-        pytest.param(
-            "x is not None and (not x and y)",
-            None,
-            id="nested-and-outer",
-        ),
+        pytest.param("y and z", 3, id="and"),
+        pytest.param("not (x and y)", 3, id="not-and"),
+        pytest.param("y and (not x or z)", 3, id="or-in-and"),
         pytest.param("not x or y", 3, id="or"),
         pytest.param(
             "x is None or (not x or y)",
@@ -1592,9 +1584,9 @@ def test_compound_constraint_with_uninferable_child(condition: str) -> None:
 def test_expression_with_non_constraint_is_ignored(
     condition: str, value: int | None
 ) -> None:
-    """Test that an expression is ignored when an operand does not constrain the target variable."""
+    """Test that an expression that may hold because of another variable is ignored."""
     node = builder.extract_node(f"""
-    x, y = {value}, None
+    x, y, z = {value}, None, None
 
     if {condition}:
         x  #@
@@ -1604,6 +1596,72 @@ def test_expression_with_non_constraint_is_ignored(
     assert len(inferred) == 1
     assert isinstance(inferred[0], nodes.Const)
     assert inferred[0].value == value
+
+
+@common_params(node="x")
+@pytest.mark.parametrize(
+    "template",
+    (
+        pytest.param("({}) and y", id="first"),
+        pytest.param("y and ({})", id="last"),
+        pytest.param("y and (z and ({}))", id="nested"),
+        pytest.param("not (y or not ({}))", id="not-or"),
+    ),
+)
+def test_and_op_ignores_operands_of_other_variables(
+    template: str, condition: str, satisfy_val: int | None, fail_val: int | None
+) -> None:
+    """Test that every operand constrains the body, and none of them the else branch."""
+    condition = template.format(condition)
+    n1, n2, n3, n4 = builder.extract_node(f"""
+    def f1(y, z, x = {fail_val}):
+        if {condition}:
+            x  #@
+        else:
+            x  #@
+
+    def f2(y, z, x = {satisfy_val}):
+        if {condition}:
+            x  #@
+        else:
+            x  #@
+    """)
+
+    assert n1.inferred() == [Uninferable]
+    for node, expected in ((n2, fail_val), (n3, satisfy_val), (n4, satisfy_val)):
+        msg = node_info(node)
+        inferred = node.inferred()
+        assert len(inferred) == 2, msg
+        assert isinstance(inferred[0], nodes.Const), msg
+        assert inferred[0].value == expected, msg
+        assert inferred[1] is Uninferable, msg
+
+
+@common_params(node="x")
+def test_or_op_ignores_operands_of_other_variables_in_orelse(
+    condition: str, satisfy_val: int | None, fail_val: int | None
+) -> None:
+    """Test that no operand of an `or` holds in the else branch."""
+    n1, n2 = builder.extract_node(f"""
+    def f1(y, x = {satisfy_val}):
+        if y or ({condition}):
+            pass
+        else:
+            x  #@
+
+    def f2(y, x = {fail_val}):
+        if y or ({condition}):
+            pass
+        else:
+            x  #@
+    """)
+
+    assert n1.inferred() == [Uninferable]
+    inferred = n2.inferred()
+    assert len(inferred) == 2
+    assert isinstance(inferred[0], nodes.Const)
+    assert inferred[0].value == fail_val
+    assert inferred[1] is Uninferable
 
 
 def test_and_op_apply_all_previous_constraints() -> None:
