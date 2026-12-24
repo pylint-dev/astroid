@@ -38,7 +38,7 @@ from astroid.manager import AstroidManager
 from astroid.nodes import _base_nodes
 from astroid.nodes.const import OP_PRECEDENCE
 from astroid.nodes.node_ng import NodeNG
-from astroid.nodes.scoped_nodes import SYNTHETIC_ROOT
+from astroid.nodes.scoped_nodes import SYNTHETIC_ROOT, FunctionDef, Lambda
 from astroid.typing import (
     ConstFactoryResult,
     InferenceErrorInfo,
@@ -1735,6 +1735,12 @@ class Call(NodeNG):
         yield from self.args
 
         yield from self.keywords
+
+    def _get_yield_nodes_skip_functions(self) -> Iterator[Yield]:
+        return self.nodes_of_class(Yield, skip_klass=FunctionDef)
+
+    def _get_yield_nodes_skip_lambdas(self) -> Iterator[Yield]:
+        return self.nodes_of_class(Yield, skip_klass=Lambda)
 
     @decorators.raise_if_nothing_inferred
     @decorators.path_wrapper

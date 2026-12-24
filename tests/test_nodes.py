@@ -2045,6 +2045,22 @@ def test_is_generator_for_yield_in_aug_assign() -> None:
     assert bool(node.is_generator())
 
 
+@pytest.mark.parametrize(
+    ("statement", "expected"),
+    [
+        ("buf += str((yield))", True),
+        ("buf = str(len((yield from chunks)))", True),
+        ("handler(data=(yield))", True),
+        ("handler(lambda: (yield))", False),
+        ("buf += str(value)", False),
+    ],
+)
+def test_is_generator_for_yield_in_call(statement: str, expected: bool) -> None:
+    node = astroid.extract_node(f"def stream():\n    {statement}")
+    assert isinstance(node, nodes.FunctionDef)
+    assert node.is_generator() is expected
+
+
 class TestPatternMatching:
     @staticmethod
     def test_match_simple():
