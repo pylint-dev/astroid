@@ -1,0 +1,6 @@
+``is_stdlib_path`` now also accepts files below a standard library directory
+that is itself a symlink, so a Python installation with a symlinked prefix no
+longer reports standard library imports as missing.
+
+Refs #3546
+Refs pylint-dev/pylint#11955
