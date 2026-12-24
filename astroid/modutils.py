@@ -513,11 +513,11 @@ def get_source_file(
     )
     if extension_suffix is not None:
         base = filename[: -len(extension_suffix)]
-    # A non-standard extension (e.g. a custom suffix) is returned as-is, but a
-    # compiled file falls through to the lookup below so its .py/.pyi stub is
-    # found instead.
+    # A stub or a non-standard extension (e.g. a custom suffix) is returned as-is,
+    # even with a .py file next to it, but a compiled file falls through to the
+    # lookup below so its .py/.pyi stub is found instead.
     if (
-        orig_ext not in PY_SOURCE_EXTS
+        (orig_ext == "pyi" or orig_ext not in PY_SOURCE_EXTS)
         and not _is_compiled_ext(orig_ext)
         and os.path.exists(f"{base}.{orig_ext}")
     ):
