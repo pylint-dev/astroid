@@ -14,7 +14,7 @@ import typing
 import warnings
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from functools import cached_property
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, Union, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, Union
 
 from astroid import decorators, protocols, util
 from astroid.bases import Instance, _infer_stmts
@@ -2425,7 +2425,8 @@ class Dict(NodeNG, Instance):
                 except (AstroidTypeError, AstroidIndexError):
                     continue
 
-            for inferredkey in key.infer(context):
+            inferred_keys = (key,) if self._is_plain_const(key) else key.infer(context)
+            for inferredkey in inferred_keys:
                 if isinstance(inferredkey, util.UninferableBase):
                     continue
                 if isinstance(inferredkey, Const) and isinstance(index, Const):
@@ -2453,47 +2454,26 @@ class Dict(NodeNG, Instance):
                 end_lineno=self.end_lineno,
                 end_col_offset=self.end_col_offset,
             )
-            new_seq.postinit(list(items.items()))
+            new_seq.postinit(list(items.values()))
             yield new_seq
 
     @staticmethod
+    def _is_plain_const(item: InferenceResult) -> bool:
+        # Const._infer yields the node itself unless a transform overrides it.
+        return isinstance(item, Const) and item._explicit_inference is None
+
     def _infer_item(
-        item: InferenceResult, context: InferenceContext | None
-    ) -> InferenceResult:
-        inferred = util.safe_infer(item, context=context)
-        return inferred if inferred else item
-
-    @staticmethod
-    def _update_with_replacement(
-        lhs_dict: dict[SuccessfulInferenceResult, SuccessfulInferenceResult],
-        rhs_dict: dict[SuccessfulInferenceResult, SuccessfulInferenceResult],
-    ) -> dict[SuccessfulInferenceResult, SuccessfulInferenceResult]:
-        """Delete nodes that equate to duplicate keys.
-
-        Since an astroid node doesn't 'equal' another node with the same value,
-        this function uses the as_string method to make sure duplicate keys
-        don't get through
-
-        Note that both the key and the value are astroid nodes
-
-        Fixes issue with DictUnpack causing duplicate keys
-        in inferred Dict items
-
-        :param lhs_dict: Dictionary to 'merge' nodes into
-        :param rhs_dict: Dictionary with nodes to pull from
-        :return : merged dictionary of nodes
-        """
-        combined_dict = itertools.chain(lhs_dict.items(), rhs_dict.items())
-        # Overwrite keys which have the same string values
-        string_map = {key.as_string(): (key, value) for key, value in combined_dict}
-        # Return to dictionary
-        return dict(string_map.values())
+        self, item: InferenceResult, context: InferenceContext | None
+    ) -> InferenceResult | None:
+        if self._is_plain_const(item):
+            return item
+        return util.safe_infer(item, context=context)
 
     def _infer_map(
         self, context: InferenceContext | None
-    ) -> dict[SuccessfulInferenceResult, SuccessfulInferenceResult]:
-        """Infer all values based on Dict.items."""
-        values: dict[SuccessfulInferenceResult, SuccessfulInferenceResult] = {}
+    ) -> dict[str, tuple[InferenceResult, InferenceResult]]:
+        """Index items by rendered key so later entries keep the first position."""
+        values: dict[str, tuple[InferenceResult, InferenceResult]] = {}
         for name, value in self.items:
             if isinstance(name, DictUnpack):
                 double_starred = util.safe_infer(value, context)
@@ -2501,10 +2481,9 @@ class Dict(NodeNG, Instance):
                     raise InferenceError
                 if not isinstance(double_starred, Dict):
                     raise InferenceError(node=self, context=context)
-                unpack_items = double_starred._infer_map(context)
-                values = self._update_with_replacement(values, unpack_items)
+                values.update(double_starred._infer_map(context))
             else:
-                key = util.safe_infer(name, context=context)
+                key = self._infer_item(name, context)
                 if not key:
                     # Unknown key: it may replace any earlier item,
                     # so the resulting mapping cannot be known.
@@ -2512,10 +2491,8 @@ class Dict(NodeNG, Instance):
                 # Keep the raw value when it cannot be inferred,
                 # matching plain dict inference: only the unpacked
                 # mapping itself must be inferable to a Dict.
-                safe_value = self._infer_item(value, context)
-                values = self._update_with_replacement(
-                    values, {key: cast("SuccessfulInferenceResult", safe_value)}
-                )
+                safe_value = self._infer_item(value, context) or value
+                values[key.as_string()] = (key, safe_value)
         return values
 
 

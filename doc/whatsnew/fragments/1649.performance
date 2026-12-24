@@ -1,0 +1,5 @@
+Avoid spending the inference budget on literal dictionary keys and values
+during unpacking and key lookup. Unpacking large mappings no longer renders
+all the earlier keys for each new item.
+
+Refs #1649
