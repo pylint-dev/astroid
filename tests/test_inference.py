@@ -39,7 +39,7 @@ from astroid.bases import (
     _is_property,
 )
 from astroid.builder import AstroidBuilder, _extract_single_node, extract_node, parse
-from astroid.const import IS_PYPY, PY312_PLUS, PY314_PLUS, PY315_PLUS
+from astroid.const import IS_PYPY, PY312_PLUS, PY314_PLUS, PY315_PLUS, PY316_PLUS
 from astroid.context import CallContext, InferenceContext
 from astroid.exceptions import (
     AstroidTypeError,
@@ -5047,6 +5047,47 @@ class BoolOpTest(unittest.TestCase):
             node = extract_node(code)
             inferred = next(node.infer())
             self.assertEqual(inferred.value, expected_value)
+
+    @pytest.mark.skipif(
+        not PY316_PLUS, reason="PEP 824 None-coalescing operator, new in 3.16"
+    )
+    def test_none_coalescing(self) -> None:
+        expected = [
+            ("None ?? 3", 3),
+            ("0 ?? 3", 0),
+            ("'' ?? 3", ""),
+            ("False ?? 3", False),
+            ("None ?? None", None),
+            ("None ?? None ?? 1", 1),
+            ("None ?? 0 ?? 1", 0),
+            ("0 or None ?? 2", 2),
+            ("(None ?? 0) or 2", 2),
+        ]
+        for code, expected_value in expected:
+            with self.subTest(code=code):
+                inferred = extract_node(code).inferred()
+                self.assertEqual(len(inferred), 1)
+                self.assertIs(type(inferred[0].value), type(expected_value))
+                self.assertEqual(inferred[0].value, expected_value)
+
+    @pytest.mark.skipif(
+        not PY316_PLUS, reason="PEP 824 None-coalescing operator, new in 3.16"
+    )
+    def test_none_coalescing_other_nodes(self) -> None:
+        function, instance, unknown = extract_node("""
+        from unknown import unknown
+        class Ambiguous:
+            def __bool__(self):
+                return unknown
+        def test(): pass
+        test ?? 0 #@
+        Ambiguous() ?? 0 #@
+        None ?? unknown #@
+        """)
+        self.assertEqual(next(function.infer()).name, "test")
+        # The truthiness of the left operand is irrelevant.
+        self.assertEqual(next(instance.infer()).name, "Ambiguous")
+        self.assertEqual(next(unknown.infer()), util.Uninferable)
 
     def test_yes_when_unknown(self) -> None:
         ast_nodes = extract_node("""

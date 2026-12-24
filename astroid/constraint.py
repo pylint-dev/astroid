@@ -378,10 +378,14 @@ def get_constraints(
 
         elif isinstance(parent, nodes.BoolOp):
             # Later operands are evaluated only if all preceding ones are
-            # truthy for "and", or all falsy for "or".
+            # truthy for "and", all falsy for "or", or all None for "??".
             index = parent.values.index(current_node)
             constraints = set()
             for previous_value in parent.values[:index]:
+                if parent.op == "??":
+                    if _matches(previous_value, expr):
+                        constraints.add(NoneConstraint(node=expr, negate=False))
+                    continue
                 constraints.update(
                     _match_constraint(expr, previous_value, invert=parent.op == "or")
                 )
