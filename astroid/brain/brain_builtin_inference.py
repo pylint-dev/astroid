@@ -908,8 +908,10 @@ def infer_str(node: nodes.Call, context: InferenceContext | None = None) -> node
         a Const containing a stringified value of str() call if possible, else an empty string
     """
     call = arguments.CallSite.from_call(node, context=context)
-    if call.keyword_arguments:
-        raise UseInferenceDefault("TypeError: str() must take no keyword arguments")
+    if call.keyword_arguments or len(call.positional_arguments) > 1:
+        # With an encoding or errors, str decodes the bytes. Leave the value
+        # unknown instead of inferring the printable representation.
+        raise UseInferenceDefault
 
     fallback = nodes.Const("")
 
