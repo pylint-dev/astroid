@@ -20,10 +20,13 @@ _InferenceCache = dict[
 ]
 
 _INFERENCE_CACHE: _InferenceCache = {}
+_DECORATION_CACHE: dict[nodes.FunctionDef, tuple[InferenceResult, ...]] = {}
+"""What each decorated function is bound to once its decorators are applied."""
 
 
 def _invalidate_cache() -> None:
     _INFERENCE_CACHE.clear()
+    _DECORATION_CACHE.clear()
 
 
 class InferenceContext:

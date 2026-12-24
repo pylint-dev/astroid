@@ -628,7 +628,8 @@ class TypingBrain(unittest.TestCase):
         """)
         inferred = next(node.infer())
         if PY313_PLUS:
-            assert isinstance(inferred, nodes.FunctionDef)
+            assert isinstance(inferred, objects.SpecialForm)
+            assert inferred.qname() == "typing.Annotated"
         else:
             assert isinstance(inferred, nodes.ClassDef)
             assert isinstance(

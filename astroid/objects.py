@@ -525,3 +525,22 @@ class Property(scoped_nodes.FunctionDef):
 
     def _infer(self, context: InferenceContext | None = None) -> Generator[Self]:
         yield self
+
+
+class SpecialForm(bases.Instance):
+    """A form of ``typing`` defined by a decorated function, such as ``Optional``.
+
+    It is an instance of ``typing._SpecialForm``, with the name of the function.
+    """
+
+    def __init__(
+        self, proxied: scoped_nodes.ClassDef, function: scoped_nodes.FunctionDef
+    ) -> None:
+        super().__init__(proxied)
+        self.function = function
+        self.name = function.name
+        self.parent = function.parent
+        self.lineno = function.lineno
+
+    def qname(self) -> str:
+        return self.function.qname()
