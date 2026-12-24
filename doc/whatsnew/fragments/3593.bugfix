@@ -1,0 +1,6 @@
+Infer the parameters of ``function.__get__`` as its own instead of those of the
+function, so binding a function with ``func.__get__(obj, cls)`` no longer looks like
+a call with missing arguments.
+
+Refs #3593
+Closes pylint-dev/pylint#7736
