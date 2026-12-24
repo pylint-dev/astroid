@@ -1512,8 +1512,15 @@ class FunctionDef(
     ) -> Generator[objects.Property | FunctionDef, None, InferenceErrorInfo]:
         from astroid import objects  # pylint: disable=import-outside-toplevel
 
-        if not (self.decorators and bases._is_property(self)):
+        if not self.decorators:
             yield self
+            return InferenceErrorInfo(node=self, context=context)
+
+        if not bases._is_property(self):
+            # pylint: disable-next=import-outside-toplevel
+            from astroid.decoration import infer_decorated
+
+            yield from infer_decorated(self)
             return InferenceErrorInfo(node=self, context=context)
 
         if not self.parent:

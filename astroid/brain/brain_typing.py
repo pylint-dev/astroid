@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from functools import partial
 from typing import Final
 
-from astroid import context, nodes
+from astroid import context, nodes, objects
 from astroid.brain.helpers import register_module_extender
 from astroid.builder import AstroidBuilder, _extract_single_node, extract_node
 from astroid.const import PY312_PLUS, PY313_PLUS, PY314_PLUS, PY315_PLUS
@@ -163,10 +163,10 @@ def infer_typing_attr(
 
     if (
         PY313_PLUS
-        and isinstance(value, nodes.FunctionDef)
+        and isinstance(value, objects.SpecialForm)
         and value.qname() == "typing.Annotated"
     ):
-        # typing.Annotated is a FunctionDef on 3.13+
+        # typing.Annotated is a decorated function on 3.13+
         node._explicit_inference = lambda node, context: iter([value])
         return iter([value])
 
