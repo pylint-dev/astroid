@@ -1663,6 +1663,120 @@ def test_infer_int() -> None:
         assert inferred.qname() == "builtins.int"
 
 
+@pytest.mark.parametrize(
+    "code, expected",
+    [
+        ("'ABC'.lower() #@", "abc"),
+        ("'abc'.upper() #@", "ABC"),
+        ("'hello world'.title() #@", "Hello World"),
+        ("'hELLO'.capitalize() #@", "Hello"),
+        ("'AbC'.swapcase() #@", "aBc"),
+        ("'Straße'.casefold() #@", "strasse"),
+        ("'  abc  '.strip() #@", "abc"),
+        ("'xxabc'.lstrip('x') #@", "abc"),
+        ("'abcxx'.rstrip('x') #@", "abc"),
+        ("'abc'.removeprefix('a') #@", "bc"),
+        ("'abc'.removesuffix('c') #@", "ab"),
+        ("'aaa'.replace('a', 'b', 2) #@", "bba"),
+        ("','.join(['a', 'b']) #@", "a,b"),
+        ("','.join(('a', 'b')) #@", "a,b"),
+        ("','.join('ab') #@", "a,b"),
+        ("'a'.center(5, '-') #@", "--a--"),
+        ("'a'.ljust(3) #@", "a  "),
+        ("'a'.rjust(3) #@", "  a"),
+        ("'-5'.zfill(4) #@", "-005"),
+        ("'a\\tb'.expandtabs(4) #@", "a   b"),
+        ("'abcabc'.find('c') #@", 2),
+        ("'abcabc'.rfind('c') #@", 5),
+        ("'abc'.find('z') #@", -1),
+        ("'abcabc'.index('c') #@", 2),
+        ("'abcabc'.rindex('c') #@", 5),
+        ("'aaa'.count('a') #@", 3),
+        ("'abc'.startswith('a') #@", True),
+        ("'abc'.startswith(('x', 'a')) #@", True),
+        ("'abc'.endswith('c') #@", True),
+        ("'abc'.endswith(('x', 'c')) #@", True),
+        ("'abc'.encode() #@", b"abc"),
+        ("'abc'.encode(encoding='utf-8') #@", b"abc"),
+        ("b'ABC'.lower() #@", b"abc"),
+        ("b','.join([b'a', b'b']) #@", b"a,b"),
+        ("b'abc'.decode() #@", "abc"),
+        ("b'abc'.decode(encoding='utf-8', errors='strict') #@", "abc"),
+        ("len('abc'.upper()) #@", 3),
+        ("bool('a'.upper()) #@", True),
+    ],
+)
+def test_infer_const_str_bytes_method(code: str, expected: object) -> None:
+    node = astroid.extract_node(code)
+    inferred = next(node.infer())
+    assert isinstance(inferred, nodes.Const)
+    assert inferred.value == expected
+
+
+def test_infer_const_str_bytes_method_bound_name() -> None:
+    node = astroid.extract_node("""
+    value = 'ABC'
+    value.lower() #@
+    """)
+    inferred = next(node.infer())
+    assert isinstance(inferred, nodes.Const)
+    assert inferred.value == "abc"
+
+
+@pytest.mark.parametrize(
+    "code, expected",
+    [
+        # The receiver or an argument is not a known constant.
+        ("value.lower() #@", None),
+        ("'abc'.replace(value, 'b') #@", ""),
+        ("','.join([value]) #@", ""),
+        ("','.join([1]) #@", ""),
+        ("'abc'.startswith(['a']) #@", None),
+        # The call would fail at runtime, so the placeholder fake method
+        # that only carries the return type is used instead.
+        ("'abc'.index('z') #@", 0),
+        ("'abc'.lower(1) #@", ""),
+        ("'abc'.encode('unknown-codec') #@", b""),
+        ("'abc'.decode() #@", ""),
+        ("'abc'.lower(**{}) #@", ""),
+        ("'abc'.replace(*('a', 'b')) #@", ""),
+        ("'a'.center(10**9) #@", ""),
+    ],
+)
+def test_infer_const_str_bytes_method_fallback(code: str, expected: object) -> None:
+    node = astroid.extract_node(f"""
+    value = unknown()
+    {code}
+    """)
+    if expected is None:
+        try:
+            assert next(node.infer()) is util.Uninferable
+        except InferenceError:
+            pass
+    else:
+        inferred = next(node.infer())
+        assert isinstance(inferred, nodes.Const)
+        assert inferred.value == expected
+
+
+def test_infer_const_str_bytes_method_size_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "astroid.brain.brain_builtin_inference._MAX_INFERABLE_STR_LEN", 4
+    )
+    for code in (
+        "','.join(['abc', 'def']) #@",
+        "'aaa'.replace('a', 'bb') #@",
+        "'abcde'.upper() #@",
+        "'a'.center(5) #@",
+    ):
+        node = astroid.extract_node(code)
+        inferred = next(node.infer())
+        assert isinstance(inferred, nodes.Const)
+        assert inferred.value == ""
+
+
 def test_infer_dict_from_keys() -> None:
     bad_nodes = astroid.extract_node("""
     dict.fromkeys() #@
@@ -2150,9 +2264,9 @@ def test_crypt_brain() -> None:
 @pytest.mark.parametrize(
     "code,expected_class,expected_value",
     [
-        ("'hey'.encode()", nodes.Const, b""),
-        ("b'hey'.decode()", nodes.Const, ""),
-        ("'hey'.encode().decode()", nodes.Const, ""),
+        ("'hey'.encode()", nodes.Const, b"hey"),
+        ("b'hey'.decode()", nodes.Const, "hey"),
+        ("'hey'.encode().decode()", nodes.Const, "hey"),
     ],
 )
 def test_str_and_bytes(code, expected_class, expected_value):
