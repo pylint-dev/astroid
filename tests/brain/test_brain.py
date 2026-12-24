@@ -118,6 +118,27 @@ class IOBrainTest(unittest.TestCase):
             self.assertIsInstance(raw, astroid.Instance)
             self.assertEqual(raw.name, "FileIO")
 
+    def test_user_classes_with_io_names_are_not_transformed(self) -> None:
+        reader_raw, wrapper_buffer = astroid.extract_node("""
+        class BufferedReader:
+            @property
+            def raw(self):
+                return b"data"
+
+        class TextIOWrapper:
+            def buffer(self):
+                return 42
+
+        BufferedReader().raw #@
+        TextIOWrapper().buffer() #@
+        """)
+        inferred = next(reader_raw.infer())
+        self.assertIsInstance(inferred, nodes.Const)
+        self.assertEqual(inferred.value, b"data")
+        inferred = next(wrapper_buffer.infer())
+        self.assertIsInstance(inferred, nodes.Const)
+        self.assertEqual(inferred.value, 42)
+
 
 class TypeBrain(unittest.TestCase):
     def test_type_subscript(self):
