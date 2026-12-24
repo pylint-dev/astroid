@@ -1,0 +1,5 @@
+``as_string()`` no longer gives positional-only arguments the defaults of
+other arguments, and building a dataclass that inherits an ``__init__`` with
+positional-only defaults no longer raises ``IndexError``.
+
+Refs #3539
