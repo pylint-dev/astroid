@@ -1,0 +1,5 @@
+Infer the stringified class name for functional named tuples instead of testing a
+non-string name for truthiness. This avoids a crash on Python 3.14 and newer when
+the name is ``NotImplemented``.
+
+Closes #3525
