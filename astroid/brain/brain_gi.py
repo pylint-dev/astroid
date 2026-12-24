@@ -76,8 +76,10 @@ def _gi_is_method_call(obj):
         # to tell apart functions from methods.
         # See https://github.com/pylint-dev/astroid/issues/2594
         try:
-            sig = str(inspect.signature(obj))
-            return sig == "(self)" or sig.startswith("(self, ")
+            params = iter(inspect.signature(obj).parameters)
+            # Look at the parameter names only: the signature string can end
+            # with a return annotation, as in "(self) -> None".
+            return next(params, None) == "self"
         except Exception:  # pylint: disable=broad-except
             return False
     return inspect.ismethod(obj) or inspect.ismethoddescriptor(obj)
