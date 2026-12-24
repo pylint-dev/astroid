@@ -11,6 +11,7 @@ BUFFERED = {"BufferedWriter", "BufferedReader"}
 TextIOWrapper = "TextIOWrapper"
 FileIO = "FileIO"
 BufferedWriter = "BufferedWriter"
+BufferedReader = "BufferedReader"
 
 
 def _generic_io_transform(node, name, cls):
@@ -19,17 +20,17 @@ def _generic_io_transform(node, name, cls):
     """
 
     io_module = AstroidManager().ast_from_module_name("_io")
-    attribute_object = io_module[cls]
-    instance = attribute_object.instantiate_class()
-    node.locals[name] = [instance]
+    classes = (cls,) if isinstance(cls, str) else cls
+    node.locals[name] = [io_module[c].instantiate_class() for c in classes]
 
 
 def _transform_text_io_wrapper(node):
     # This is not always correct, since it can vary with the type of the descriptor,
-    # being stdout, stderr or stdin. But we cannot get access to the name of the
-    # stream, which is why we are using the BufferedWriter class as a default
-    # value
-    return _generic_io_transform(node, name="buffer", cls=BufferedWriter)
+    # being stdout, stderr or stdin. Since we cannot get access to the name of the
+    # stream, expose both BufferedWriter and BufferedReader as possible buffer types.
+    return _generic_io_transform(
+        node, name="buffer", cls=(BufferedWriter, BufferedReader)
+    )
 
 
 def _transform_buffered(node):
