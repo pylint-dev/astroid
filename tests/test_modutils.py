@@ -4,6 +4,7 @@
 
 """Unit tests for module modutils (module manipulation utilities)."""
 
+import contextlib
 import email
 import importlib.machinery
 import logging
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import unittest
 import xml
+from collections.abc import Iterator
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -729,3 +731,113 @@ def test_no_import_done_for_submodule_sharing_std_lib_name() -> None:
             )
     finally:
         sys.path.pop(0)
+
+
+def test_get_module_part_respects_case_on_case_insensitive_filesystem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A class named like a submodule must not resolve to that submodule.
+
+    On a case-insensitive filesystem (macOS), ``os.path.isfile`` finds
+    ``package/base.py`` when asked for ``package/Base.py``; Python's import
+    system does not, and neither should astroid.
+    Regression test for https://github.com/pylint-dev/pylint/issues/9168
+    """
+    package = tmp_path / "package"
+    package.mkdir()
+    (package / "__init__.py").write_text("from package.base import Base\n")
+    (package / "base.py").write_text("class Base:\n    pass\n")
+    (package / "subpackage").mkdir()
+    (package / "subpackage" / "__init__.py").write_text("")
+    real_isfile = os.path.isfile
+
+    def case_insensitive_isfile(path: str | os.PathLike[str]) -> bool:
+        path = Path(path)
+        if not path.parent.is_dir():
+            return False
+        return any(
+            child.name.lower() == path.name.lower() and real_isfile(child)
+            for child in path.parent.iterdir()
+        )
+
+    monkeypatch.setattr(os.path, "isfile", case_insensitive_isfile)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    astroid.MANAGER.clear_cache()
+    try:
+        assert case_insensitive_isfile(package / "Base.py")
+        assert modutils.get_module_part("package.Base") == "package"
+        assert modutils.get_module_part("package.base.Base") == "package.base"
+        assert modutils.get_module_part("package.Subpackage.thing") == "package"
+        assert (
+            modutils.get_module_part("package.subpackage.thing") == "package.subpackage"
+        )
+    finally:
+        astroid.MANAGER.clear_cache()
+
+
+def test_name_in_directory_unreadable_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory that cannot be listed holds no module, like for importlib."""
+    (tmp_path / "module.py").write_text("")
+
+    def unreadable(path: str) -> list[str]:
+        raise PermissionError(path)
+
+    monkeypatch.setattr(os, "listdir", unreadable)
+    modutils.cached_os_listdir.cache_clear()
+    try:
+        assert not modutils.name_in_directory(str(tmp_path), "module.py")
+    finally:
+        modutils.cached_os_listdir.cache_clear()
+
+
+@contextlib.contextmanager
+def _shadowed_setuptools(tmp_path: Path) -> Iterator[Path]:
+    """Put a setuptools package first on sys.path and yield its import marker.
+
+    setuptools' distutils shim answers ``find_spec("distutils")`` by importing
+    setuptools, which resolves through sys.path like any other import.
+    """
+    if not any(type(f).__name__ == "DistutilsMetaFinder" for f in sys.meta_path):
+        pytest.skip("setuptools' distutils shim is not active")
+    marker = tmp_path / "setuptools_imported"
+    package = tmp_path / "setuptools"
+    package.mkdir()
+    (package / "__init__.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
+    # The shim only imports setuptools while neither it nor distutils is loaded.
+    saved = {
+        name: sys.modules.pop(name)
+        for name in ("setuptools", "distutils")
+        if name in sys.modules
+    }
+    sys.path.insert(0, str(tmp_path))
+    util.is_namespace.cache_clear()
+    try:
+        yield marker
+    finally:
+        sys.path.remove(str(tmp_path))
+        sys.path_importer_cache.pop(str(tmp_path), None)
+        for name in ("setuptools", "distutils"):
+            sys.modules.pop(name, None)
+        sys.modules.update(saved)
+        util.is_namespace.cache_clear()
+
+
+def test_is_namespace_does_not_import_setuptools(tmp_path: Path) -> None:
+    with _shadowed_setuptools(tmp_path) as marker:
+        assert not util.is_namespace("distutils")
+        assert not marker.exists()
+
+
+def test_find_spec_distutils_submodule_does_not_import_setuptools(
+    tmp_path: Path,
+) -> None:
+    distutils_dir = tmp_path / "distutils"
+    distutils_dir.mkdir()
+    (distutils_dir / "__init__.py").touch()
+    (distutils_dir / "util.py").touch()
+    with _shadowed_setuptools(tmp_path) as marker:
+        found = spec.find_spec(["distutils", "util"], [str(tmp_path)])
+        assert found.location == str(distutils_dir / "util.py")
+        assert not marker.exists()
