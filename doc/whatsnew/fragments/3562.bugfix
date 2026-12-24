@@ -1,0 +1,4 @@
+Fix an ``AstroidBuildingError`` on packages whose ``__init__`` is an extension
+module, such as ``math`` on Python 3.16 on some platforms.
+
+Refs #3562

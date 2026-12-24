@@ -163,6 +163,32 @@ class AstroidManagerTest(resources.SysPathSetup, unittest.TestCase):
         self.assertEqual(ast.name, modname)
         self.assertEqual(ast.items(), [])
 
+    def test_package_with_extension_init(self) -> None:
+        """A package can be an extension, such as ``math`` on Python 3.16."""
+        package = "compiled_package"
+        suffix = importlib.machinery.EXTENSION_SUFFIXES[0]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            package_dir = os.path.join(tmpdir, package)
+            os.mkdir(package_dir)
+            for name in ("__init__", "compiled_submodule"):
+                with open(os.path.join(package_dir, name + suffix), "wb"):
+                    pass
+            with resources.augmented_sys_path([tmpdir]):
+                module = self.manager.ast_from_module_name(package)
+                submodule = self.manager.ast_from_module_name(
+                    f"{package}.compiled_submodule"
+                )
+        self.assertEqual(module.name, package)
+        self.assertEqual(module.items(), [])
+        self.assertEqual(submodule.name, f"{package}.compiled_submodule")
+
+    def test_path_spec_finder_source_package_has_no_type(self) -> None:
+        """Only extensions and namespace packages get a type from this finder."""
+        finder = spec.PathSpecFinder()
+        found = finder.find_module("json", ("json",), (), None)
+        self.assertIsNone(found.type)
+        self.assertIsNone(finder.contribute_to_path(found, ["json"]))
+
     def test_extension_without_source_remains_empty_when_stubs_preferred(self) -> None:
         modname = "compiled_mod_without_source"
         with tempfile.TemporaryDirectory() as tmpdir:
