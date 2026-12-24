@@ -549,6 +549,14 @@ def _is_instance_of(node: object, name: str) -> bool:
     return isinstance(node, bases.Instance) and node._proxied.name == name
 
 
+def _assert_uncertain(node: object, name: str) -> None:
+    assert isinstance(node, nodes.NodeNG)
+    inferred = node.inferred()
+    assert len(inferred) == 2
+    assert _is_instance_of(inferred[0], name)
+    assert inferred[1] is Uninferable
+
+
 def test_overridable_factory_call_is_uncertain() -> None:
     """A factory class attribute called through self may be overridden (#3210).
 
@@ -570,11 +578,7 @@ def test_overridable_factory_call_is_uncertain() -> None:
     class SpecialReader(Reader):
         data_class = SpecialData
     """)
-    assert isinstance(node, nodes.NodeNG)
-    inferred = node.inferred()
-    assert len(inferred) == 2
-    assert _is_instance_of(inferred[0], "Data")
-    assert inferred[1] is Uninferable
+    _assert_uncertain(node, "Data")
 
 
 def test_overridable_factory_attribute_in_header_example() -> None:
@@ -607,11 +611,7 @@ def test_overridable_factory_attribute_in_header_example() -> None:
     class SpecialReader(Reader):
         data_class = SpecialData
     """)
-    assert isinstance(node, nodes.NodeNG)
-    inferred = node.inferred()
-    assert len(inferred) == 2
-    assert _is_instance_of(inferred[0], "Data")
-    assert inferred[1] is Uninferable
+    _assert_uncertain(node, "Data")
 
 
 def test_overridable_factory_bound_to_subclass_keeps_subclass() -> None:
@@ -634,11 +634,7 @@ def test_overridable_factory_bound_to_subclass_keeps_subclass() -> None:
 
     SpecialReader().data  #@
     """)
-    assert isinstance(node, nodes.NodeNG)
-    inferred = node.inferred()
-    assert len(inferred) == 2
-    assert _is_instance_of(inferred[0], "SpecialData")
-    assert inferred[1] is Uninferable
+    _assert_uncertain(node, "SpecialData")
 
 
 def test_overridable_factory_classmethod_is_uncertain() -> None:
@@ -654,11 +650,7 @@ def test_overridable_factory_classmethod_is_uncertain() -> None:
         def make(cls):
             cls.data_class()  #@
     """)
-    assert isinstance(node, nodes.NodeNG)
-    inferred = node.inferred()
-    assert len(inferred) == 2
-    assert _is_instance_of(inferred[0], "Data")
-    assert inferred[1] is Uninferable
+    _assert_uncertain(node, "Data")
 
 
 def test_overridable_factory_in_closure_is_uncertain() -> None:
@@ -677,11 +669,7 @@ def test_overridable_factory_in_closure_is_uncertain() -> None:
 
     Reader().method()  #@
     """)
-    assert isinstance(node, nodes.NodeNG)
-    inferred = node.inferred()
-    assert len(inferred) == 2
-    assert _is_instance_of(inferred[0], "Data")
-    assert inferred[1] is Uninferable
+    _assert_uncertain(node, "Data")
 
 
 def test_overridable_factory_instance_attribute_is_uncertain() -> None:
@@ -697,11 +685,7 @@ def test_overridable_factory_instance_attribute_is_uncertain() -> None:
         def build(self):
             self.factory()  #@
     """)
-    assert isinstance(node, nodes.NodeNG)
-    inferred = node.inferred()
-    assert len(inferred) == 2
-    assert _is_instance_of(inferred[0], "Data")
-    assert inferred[1] is Uninferable
+    _assert_uncertain(node, "Data")
 
 
 def test_direct_instance_or_class_factory_call_is_precise() -> None:
