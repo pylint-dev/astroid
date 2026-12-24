@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from astroid import builder, nodes, util
-from astroid.exceptions import AttributeInferenceError
+from astroid.exceptions import AttributeInferenceError, InferenceError
 
 
 class NamedTupleTest(unittest.TestCase):
@@ -326,6 +326,22 @@ class NamedTupleTest(unittest.TestCase):
         assert isinstance(good_node_two_inferred, nodes.ClassDef)
         bad_node_inferred = next(bad_node.infer())
         assert bad_node_inferred == util.Uninferable
+
+    def test_user_defined_namedtuple_function(self) -> None:
+        """A function named ``namedtuple`` is not ``collections.namedtuple``."""
+        node = builder.extract_node("""
+        def namedtuple(name, fields):
+            return {"name": name, "fields": fields}
+
+        namedtuple("Point", "x y")  #@
+        """)
+        inferred = next(node.infer())
+        assert isinstance(inferred, nodes.Dict)
+
+    def test_undefined_namedtuple_is_not_inferred_as_namedtuple(self) -> None:
+        node = builder.extract_node('namedtuple("Point", "x y")')
+        with pytest.raises(InferenceError):
+            next(node.infer())
 
     def test_typing_namedtuple_non_name_annotation_does_not_crash_inference(
         self,
