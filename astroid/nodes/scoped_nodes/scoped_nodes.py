@@ -1841,6 +1841,18 @@ def get_wrapping_class(node: NodeNG) -> ClassDef | None:
     return klass
 
 
+def _is_first_argument_of_method(node: NodeNG) -> bool:
+    """Check if the node is the first argument of the regular method that it is in."""
+    frame = node.frame()
+    return (
+        isinstance(node, node_classes.Name)
+        and isinstance(frame, FunctionDef)
+        and frame.type == "method"
+        and bool(frame.args.arguments)
+        and node.name == frame.args.arguments[0].name
+    )
+
+
 class ClassDef(
     _base_nodes.FilterStmtsBaseNode, LocalsDictNodeNG, _base_nodes.Statement
 ):
@@ -2387,7 +2399,8 @@ class ClassDef(
 
         # don't modify the list in self.locals!
         values: list[InferenceResult] = list(self.locals.get(name, []))
-        for classnode in self.ancestors(recurs=True, context=context):
+        ancestors = list(self.ancestors(recurs=True, context=context))
+        for classnode in ancestors:
             values += classnode.locals.get(name, [])
 
         if name in self.special_attributes and class_context and not values:
@@ -2398,6 +2411,8 @@ class ClassDef(
 
         if class_context:
             values += self._metaclass_lookup_attribute(name, context)
+        elif not values:
+            values += self._get_attribute_set_by_metaclass(name, ancestors, context)
 
         result: list[InferenceResult] = []
         for value in values:
@@ -2429,13 +2444,50 @@ class ClassDef(
                 attrs.update(cls_attributes)
         return attrs
 
+    def _get_attribute_set_by_metaclass(
+        self, name: str, ancestors: list[ClassDef], context: InferenceContext | None
+    ) -> list[node_classes.AssignAttr]:
+        """Get the values that the metaclass assigns to an attribute of this class.
+
+        The attributes of a metaclass can't be accessed from the instances of its
+        classes. This is different for the ones that its methods set on the class, for
+        example with ``cls.attribute = value`` in ``__init__``.
+        """
+        # The ancestors are known already, so don't search them again in metaclass()
+        context = copy_context(context)
+        metaclass = None
+        for klass in (self, *ancestors):
+            metaclass = klass.declared_metaclass(context)
+            if metaclass is not None:
+                break
+        if metaclass is self or not isinstance(metaclass, ClassDef):
+            return []
+        values: list[node_classes.AssignAttr] = []
+        for klass in itertools.chain((metaclass,), metaclass.ancestors()):
+            values += [
+                node
+                for node in klass.instance_attrs.get(name, ())
+                if isinstance(node, node_classes.AssignAttr)
+            ]
+            values += [
+                node
+                for node in klass.locals.get(name, ())
+                if isinstance(node, node_classes.AssignAttr)
+                and _is_first_argument_of_method(node.expr)
+            ]
+        return values
+
     def _get_attribute_from_metaclass(self, cls, name, context):
         from astroid import objects  # pylint: disable=import-outside-toplevel
 
         try:
-            attrs = cls.getattr(name, context=context, class_context=True)
+            # This class is an instance of its metaclass
+            attrs = cls.instance_attr(name, context)
         except AttributeInferenceError:
-            return
+            try:
+                attrs = cls.getattr(name, context=context, class_context=True)
+            except AttributeInferenceError:
+                return
 
         for attr in bases._infer_stmts(attrs, context, frame=cls):
             if not isinstance(attr, FunctionDef):
