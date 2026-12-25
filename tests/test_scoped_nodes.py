@@ -2544,6 +2544,317 @@ def test_issue940_metaclass_funcdef_is_not_datadescriptor() -> None:
     assert isinstance(inferred, objects.Property)
 
 
+def test_class_attribute_inference_with_set_name() -> None:
+    module = parse("""
+    class MethodInstaller:
+        def __set_name__(self, owner, name):
+            setattr(owner, name, lambda instance: name)
+
+    class InheritedHook(MethodInstaller):
+        pass
+
+    class Descriptor:
+        def __get__(self, instance, owner):
+            return 42
+
+    class Plain:
+        pass
+
+    class PlainChild(Plain):
+        pass
+
+    class Meta(type):
+        def __set_name__(cls, owner, name):
+            setattr(owner, name, lambda instance: name)
+
+    class HookOnMetaclass(metaclass=Meta):
+        pass
+
+    class Parent:
+        method = MethodInstaller()
+        inherited_hook = InheritedHook()
+        annotated: object = MethodInstaller()
+        first = second = MethodInstaller()
+        descriptor = Descriptor()
+        plain = Plain()
+        plain_child = PlainChild()
+        meta_only = HookOnMetaclass()
+
+        @property
+        def inferred_property(self):
+            return 42
+
+    class Child(Parent):
+        pass
+
+    class Overridden(Child):
+        method = Plain()
+
+    Parent.late = MethodInstaller()
+
+    class_method = Parent.method
+    instance_method = Parent().method
+    inherited = Child().method
+    inherited_hook = Parent().inherited_hook
+    annotated = Parent().annotated
+    second = Parent().second
+    inherited_descriptor = Child().descriptor
+    plain = Parent().plain
+    plain_child = Parent().plain_child
+    meta_only = Parent().meta_only
+    overridden = Overridden().method
+    late = Parent.late
+    inferred_property = Child().inferred_property
+    """)
+    for name in (
+        "class_method",
+        "instance_method",
+        "inherited",
+        "inherited_hook",
+        "annotated",
+        "second",
+        "inherited_descriptor",
+    ):
+        assert list(module[name].infer()) == [util.Uninferable]
+
+    for name, class_name in (
+        ("plain", "Plain"),
+        ("plain_child", "PlainChild"),
+        ("meta_only", "HookOnMetaclass"),
+        ("overridden", "Plain"),
+        ("late", "MethodInstaller"),
+    ):
+        (inferred,) = module[name].infer()
+        assert isinstance(inferred, Instance)
+        assert inferred._proxied is module[class_name]
+    (value,) = module["inferred_property"].infer()
+    assert isinstance(value, nodes.Const)
+    assert value.value == 42
+
+
+@pytest.mark.parametrize(
+    ("hook", "replaced"),
+    [
+        (
+            "@staticmethod\ndef __set_name__(target, key, /):\n"
+            "    setattr(target, key, lambda instance: key)",
+            True,
+        ),
+        (
+            "def __set_name__(self, owner, name):\n"
+            "    replacement = lambda instance: name\n"
+            "    setattr(owner, 'item', replacement)",
+            True,
+        ),
+        (
+            "def __set_name__(self, owner, name):\n"
+            "    import builtins as py\n"
+            "    py.setattr(owner, name, lambda instance: name)",
+            True,
+        ),
+        (
+            "def __set_name__(self, owner, name):\n"
+            "    if name.startswith('i'):\n"
+            "        return setattr(owner, name, lambda instance: 1)\n"
+            "    setattr(owner, name, lambda instance: 2)",
+            True,
+        ),
+        (
+            "def __set_name__(self, owner, name):\n"
+            "    if name.startswith('i'):\n"
+            "        setattr(owner, name, lambda instance: 1)\n"
+            "    if name.startswith('i'):\n"
+            "        return\n"
+            "    setattr(owner, name, lambda instance: 2)",
+            True,
+        ),
+        ("def __set_name__(self, owner, name):\n    pass", False),
+        (
+            "def __set_name__(self, owner, name):\n    self.label = owner.__name__, name",
+            False,
+        ),
+        ("def __set_name__(self, owner, name):\n    setattr(owner, 'other', 1)", False),
+        ("def __set_name__(self, owner, name):\n    setattr(owner, name, self)", False),
+        (
+            "def __set_name__(self, owner, name):\n"
+            "    setattr(owner, name, lambda instance: name)\n"
+            "    setattr(owner, name, self)",
+            False,
+        ),
+        (
+            "def mute(method):\n    return lambda *_: None\n"
+            "@mute\ndef __set_name__(self, owner, name):\n"
+            "    setattr(owner, name, lambda instance: name)",
+            False,
+        ),
+        (
+            "@staticmethod\n@staticmethod\ndef __set_name__(owner, name):\n"
+            "    setattr(owner, name, lambda instance: name)",
+            False,
+        ),
+        (
+            "if True:\n    def __set_name__(self, owner, name):\n        pass\n"
+            "else:\n    def __set_name__(self, owner, name):\n"
+            "        setattr(owner, name, lambda instance: name)",
+            False,
+        ),
+        (
+            "async def __set_name__(self, owner, name):\n"
+            "    setattr(owner, name, lambda instance: name)",
+            False,
+        ),
+        (
+            "def __set_name__(self, owner, name):\n"
+            "    name = 'other'\n    setattr(owner, name, 1)",
+            False,
+        ),
+        (
+            "def __set_name__(self, owner, name):\n"
+            "    owner = type('Other', (), {})\n    setattr(owner, name, 1)",
+            False,
+        ),
+        (
+            "def __set_name__(self, owner, name):\n"
+            "    def setattr(*args):\n        pass\n    setattr(owner, name, 1)",
+            False,
+        ),
+        (
+            "def __set_name__(self, owner, name):\n"
+            "    def nested():\n        setattr(owner, name, 1)",
+            False,
+        ),
+        (
+            "def __set_name__(self, owner, name):\n    return\n    setattr(owner, name, 1)",
+            False,
+        ),
+        (
+            "def __set_name__(self, owner, name):\n    setattr(owner, name, 1)\n    yield",
+            False,
+        ),
+        ("__set_name__ = lambda self, owner, name: None", False),
+        ("def __set_name__(self, *args):\n    pass", False),
+    ],
+    ids=[
+        "staticmethod",
+        "matching-literal",
+        "qualified-builtin",
+        "return-with-side-effect",
+        "earlier-conditional-replacement",
+        "no-op",
+        "instance-metadata",
+        "different-attribute",
+        "same-object",
+        "restored-object",
+        "custom-decorator",
+        "stacked-decorators",
+        "multiple-definitions",
+        "async-hook",
+        "rebound-name",
+        "rebound-owner",
+        "shadowed-setattr",
+        "nested-call",
+        "unreachable-call",
+        "generator",
+        "function-binding",
+        "variadic-signature",
+    ],
+)
+def test_set_name_only_marks_direct_replacements(hook: str, replaced: bool) -> None:
+    module = parse(
+        "class Descriptor:\n"
+        + textwrap.indent(hook, "    ")
+        + "\nclass Owner:\n    item = Descriptor()\nvalue = Owner().item\n"
+    )
+    (value,) = module["value"].infer()
+    if replaced:
+        assert value is util.Uninferable
+    else:
+        assert isinstance(value, Instance)
+        assert value._proxied is module["Descriptor"]
+
+
+@pytest.mark.parametrize(
+    ("guard", "unchanged"),
+    [
+        ("key.startswith('_')", "hidden"),
+        ("key.endswith('hidden')", "hidden"),
+        ("key.endswith('public')", "public"),
+        ("other.startswith('_')", None),
+        ("key.startswith('_', 1)", None),
+        ("key.isupper()", None),
+    ],
+)
+def test_set_name_early_return(guard: str, unchanged: str | None) -> None:
+    module = parse(f"""
+        other = "public"
+
+        class Field:
+            def __set_name__(self, owner, key):
+                if {guard}:
+                    return
+                setattr(owner, key, lambda instance: 1)
+
+        class Form:
+            _hidden = Field()
+            public = Field()
+
+        hidden = Form()._hidden
+        public = Form().public
+    """)
+    for attr in ("hidden", "public"):
+        (value,) = module[attr].infer()
+        if attr == unchanged:
+            assert isinstance(value, Instance)
+            assert value._proxied is module["Field"]
+        else:
+            assert value is util.Uninferable
+
+
+def test_set_name_does_not_assume_the_source_spelling_of_a_private_name() -> None:
+    node = extract_node("""
+        class Field:
+            def __set_name__(self, owner, name):
+                if name.startswith("__"):
+                    return
+                setattr(owner, name, lambda instance: 1)
+
+        class Form:
+            __hidden = Field()
+
+            def call(self):
+                return self.__hidden()  #@
+    """)
+    assert isinstance(node, nodes.Return)
+    assert isinstance(node.value, nodes.Call)
+    assert list(node.value.func.infer()) == [util.Uninferable]
+
+
+def test_set_name_resolves_the_closest_hook() -> None:
+    node = extract_node("""
+        class Root:
+            def __set_name__(self, owner, name):
+                setattr(owner, name, lambda instance: name)
+
+        class Left(Root):
+            pass
+
+        class Right(Root):
+            def __set_name__(self, owner, name):
+                self.label = name
+
+        class Descriptor(Left, Right):
+            pass
+
+        class Owner:
+            item = Descriptor()
+
+        Owner().item
+    """)
+    (value,) = node.infer()
+    assert isinstance(value, Instance)
+    assert value._proxied.name == "Descriptor"
+
+
 def test_property_in_body_of_try() -> None:
     """Regression test for https://github.com/pylint-dev/pylint/issues/6596."""
     node: nodes.Return = builder._extract_single_node("""
