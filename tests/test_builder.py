@@ -537,6 +537,59 @@ class BuilderTest(unittest.TestCase):
         with self.assertRaises(InferenceError):
             next(astroid["global_no_effect"].ilookup("CSTE2"))
 
+    def test_class_globals(self) -> None:
+        module = builder.parse("""
+            value = 1
+            class Example:
+                global value, system, path
+                value = 2
+                import sys as system
+                from os import path
+                identity = lambda value: value
+                items = [value for value in range(3)]
+        """)
+        cls = module["Example"]
+        for name in ("value", "system", "path"):
+            self.assertNotIn(name, cls.locals)
+            self.assertIn(name, module.locals)
+        self.assertEqual(len(module.locals["value"]), 2)
+        with self.assertRaises(AttributeInferenceError):
+            cls.getattr("value")
+
+    def test_nested_class_globals(self) -> None:
+        module = builder.parse("""
+            def create():
+                global outer, base
+                class Example((base := object)):
+                    outer = 1
+                    global inner
+                    inner = 2
+                    class Nested:
+                        inner = 3
+                outer = 4
+                inner = 5
+        """)
+        function = module["create"]
+        cls = function["Example"]
+        self.assertIn("outer", cls.locals)
+        self.assertNotIn("inner", cls.locals)
+        self.assertIn("inner", cls["Nested"].locals)
+        self.assertNotIn("outer", function.locals)
+        self.assertIn("inner", function.locals)
+        self.assertNotIn("base", cls.locals)
+        self.assertIn("base", module.locals)
+        self.assertEqual(len(module.locals["outer"]), 1)
+        self.assertEqual(len(module.locals["inner"]), 1)
+
+    def test_global_in_comprehension(self) -> None:
+        module = builder.parse("""
+            def update():
+                global value, item
+                return [(value := item) for item in range(3)]
+        """)
+        self.assertIn("value", module.locals)
+        self.assertNotIn("item", module.locals)
+
     def test_socket_build(self) -> None:
         astroid = self.builder.module_build(socket)
         # XXX just check the first one. Actually 3 objects are inferred (look at
