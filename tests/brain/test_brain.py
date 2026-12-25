@@ -2020,6 +2020,17 @@ class TestFunctoolsPartial:
             assert isinstance(inferred, nodes.Const)
             assert inferred.value == expected_value
 
+    def test_partial_accepts_variadic_keyword_arguments(self) -> None:
+        node = astroid.extract_node("""
+        from functools import partial
+        def get_offset(**options):
+            return options["offset"]
+        partial(get_offset, offset=4)() #@
+        """)
+        inferred = next(node.infer())
+        assert isinstance(inferred, nodes.Const)
+        assert inferred.value == 4
+
     def test_partial_assignment(self) -> None:
         """Make sure partials are not assigned to original scope."""
         ast_nodes = astroid.extract_node("""
