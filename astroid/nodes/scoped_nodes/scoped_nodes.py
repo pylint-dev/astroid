@@ -15,7 +15,7 @@ import itertools
 import os
 from collections.abc import Generator, Iterable, Iterator, Sequence
 from functools import cached_property, lru_cache
-from typing import TYPE_CHECKING, ClassVar, Literal, NoReturn, Self
+from typing import TYPE_CHECKING, ClassVar, Literal, NoReturn, Self, cast
 
 from astroid import bases, protocols, util
 from astroid.const import PY314_PLUS
@@ -1693,6 +1693,67 @@ class FunctionDef(
 
         yield from self.body
 
+    def _class_for_eager_annotation(self, node: LookupMixIn) -> ClassDef | None:
+        """Return the class that evaluates this function's annotations.
+
+        Without postponed annotations, annotations on a function defined in a
+        class are evaluated while that class body runs. Those names see earlier
+        class attributes, not the function's own parameters.
+        ``from __future__ import annotations`` keeps the function scope.
+        """
+        if "annotations" in self.root().future_imports:
+            return None
+        frame = self.parent.frame()
+        if not isinstance(frame, ClassDef):
+            return None
+        if not self._node_is_in_annotations(node):
+            return None
+        return frame
+
+    def _annotation_roots(self) -> list[NodeNG]:
+        roots: list[NodeNG] = []
+        if self.returns is not None:
+            roots.append(self.returns)
+        arguments = self.args
+        for group in (
+            arguments.annotations,
+            arguments.posonlyargs_annotations,
+            arguments.kwonlyargs_annotations,
+        ):
+            roots.extend(item for item in group if item is not None)
+        if arguments.varargannotation is not None:
+            roots.append(arguments.varargannotation)
+        if arguments.kwargannotation is not None:
+            roots.append(arguments.kwargannotation)
+        return roots
+
+    def _node_is_in_annotations(self, node: LookupMixIn) -> bool:
+        roots = self._annotation_roots()
+        if not roots:
+            return False
+        root_ids = {id(item) for item in roots}
+        current: NodeNG = node
+        while current is not self:
+            if id(current) in root_ids:
+                return True
+            current = cast("NodeNG", current.parent)
+        return False
+
+    def _type_param_assignments(self, name: str) -> list[NodeNG]:
+        """Assignments of a PEP 695 type parameter, which annotations can see."""
+        assignments: list[NodeNG] = []
+        for stmt in self.locals.get(name, ()):
+            if isinstance(
+                stmt.parent,
+                (
+                    node_classes.TypeVar,
+                    node_classes.ParamSpec,
+                    node_classes.TypeVarTuple,
+                ),
+            ):
+                assignments.append(stmt)
+        return assignments
+
     def scope_lookup(
         self, node: LookupMixIn, name: str, offset: int = 0
     ) -> tuple[LocalsDictNodeNG, list[nodes.NodeNG]]:
@@ -1704,6 +1765,16 @@ class FunctionDef(
             # when `__class__` is being used.
             if self.parent and isinstance(frame := self.parent.frame(), ClassDef):
                 return self, [frame]
+
+        if (klass := self._class_for_eager_annotation(node)) is not None:
+            # A type parameter is local to the function, and it is in scope for
+            # the annotations even though the parameters themselves are not.
+            if assignments := self._type_param_assignments(name):
+                return self, assignments
+            # The name is evaluated while the class body is still running,
+            # before this function is bound. offset -1 keeps earlier class
+            # assignments and skips this function and anything after it.
+            return klass._scope_lookup(node, name, offset=-1)
 
         if (self.args.defaults and node in self.args.defaults) or (
             self.args.kw_defaults and node in self.args.kw_defaults
