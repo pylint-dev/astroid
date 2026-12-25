@@ -3,14 +3,16 @@
 # Copyright (c) https://github.com/pylint-dev/astroid/blob/main/CONTRIBUTORS.txt
 
 from astroid import nodes
-from astroid.brain.helpers import register_module_extender
-from astroid.builder import AstroidBuilder
+from astroid.brain.helpers import (
+    build_extension_from_private_module,
+    register_module_extender,
+)
 from astroid.manager import AstroidManager
 
 
 def decimal_transform() -> nodes.Module:
     """The _decimal module is not always available and the _pydecimal fallback can't be inferred."""
-    return AstroidBuilder(AstroidManager()).string_build("from _pydecimal import *")
+    return build_extension_from_private_module("_pydecimal")
 
 
 def register(manager: AstroidManager) -> None:

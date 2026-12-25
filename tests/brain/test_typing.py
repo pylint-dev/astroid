@@ -244,7 +244,7 @@ class TestSpecialAlias:
                 "import collections.abc\n"
                 "class _CallableType: ...\n"
                 "Callable = _CallableType(collections.abc.Callable, 2)",
-                "_collections_abc.Callable",
+                "collections.abc.Callable",
             ),
             ("class _TupleType: ...\nTuple = _TupleType(tuple, -1)", "builtins.tuple"),
         ],
