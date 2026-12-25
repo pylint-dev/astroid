@@ -467,7 +467,8 @@ def infer_dict(node: nodes.Call, context: InferenceContext | None = None) -> nod
         end_lineno=node.end_lineno,
         end_col_offset=node.end_col_offset,
     )
-    value.postinit(items)
+    # A repeated key replaces the earlier value, as it does at runtime.
+    value.postinit(list({k.as_string(): (k, v) for k, v in items}.values()))
     return value
 
 
