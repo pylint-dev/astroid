@@ -1,0 +1,9 @@
+Fix f-string inference formatting the astroid node itself for non-constant
+values, which leaked the node repr (with memory addresses) into the inferred
+string: ``f'{[1, 2]}'`` inferred as a ``Const`` holding
+``"List.list(ctx=..., elts=[...])"`` instead of ``"[1, 2]"``. Containers of
+constants now format as the value they hold, and values that are not fully
+known (instances, classes, modules, containers holding unknown elements) are
+``Uninferable``, matching ``str.format()`` and ``%`` formatting.
+
+Refs #3583

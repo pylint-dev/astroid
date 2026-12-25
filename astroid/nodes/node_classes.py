@@ -4652,6 +4652,30 @@ _FORMAT_CONVERSIONS: dict[int, Callable[[object], str]] = {
 }
 
 
+def _inferred_value_to_python(value: InferenceResult) -> object:
+    """Return the Python value of a fully known inferred node.
+
+    Only constants and containers built from them have a value that
+    formatting can reproduce exactly. Anything else raises ``ValueError``
+    so that the caller yields ``Uninferable`` instead of formatting the
+    astroid node itself, whose repr would leak into the inferred string.
+    """
+    if isinstance(value, Const):
+        return value.value
+    if isinstance(value, List):
+        return [_inferred_value_to_python(elt) for elt in value.elts]
+    if isinstance(value, Tuple):
+        return tuple(_inferred_value_to_python(elt) for elt in value.elts)
+    if isinstance(value, Set):
+        return {_inferred_value_to_python(elt) for elt in value.elts}
+    if isinstance(value, Dict):
+        return {
+            _inferred_value_to_python(key): _inferred_value_to_python(item)
+            for key, item in value.items
+        }
+    raise ValueError(f"No known Python value for {value!r}")
+
+
 class FormattedValue(NodeNG):
     """Class representing an :class:`ast.FormattedValue` node.
 
@@ -4755,9 +4779,6 @@ class FormattedValue(NodeNG):
                 if value is util.Uninferable:
                     yield util.Uninferable
                     return
-                value_to_format = value
-                if isinstance(value, Const):
-                    value_to_format = value.value
                 if isinstance(format_spec.value, str) and util.format_spec_too_large(
                     format_spec.value
                 ):
@@ -4765,9 +4786,20 @@ class FormattedValue(NodeNG):
                     uninferable_already_generated = True
                     continue
                 try:
+                    value_to_format = _inferred_value_to_python(value)
+                except (TypeError, ValueError, RecursionError):
+                    # The value is not fully known (an instance, a class,
+                    # a container holding unknown elements, ...), so the
+                    # formatted string is not known either. TypeError and
+                    # RecursionError cover unhashable or deeply nested
+                    # container elements.
+                    yield util.Uninferable
+                    uninferable_already_generated = True
+                    continue
+                try:
                     convert = _FORMAT_CONVERSIONS.get(self.conversion)
-                    if convert is not None and isinstance(value, Const):
-                        formatted = format(convert(value.value), format_spec.value)
+                    if convert is not None:
+                        formatted = format(convert(value_to_format), format_spec.value)
                     else:
                         formatted = format(value_to_format, format_spec.value)
                     yield Const(
