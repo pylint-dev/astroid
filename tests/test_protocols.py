@@ -457,6 +457,33 @@ class ProtocolTests(unittest.TestCase):
         parsed = extract_node('"ab" + "cd"')
         assert parsed.inferred()[0].value == "abcd"
 
+    def test_none_in_multiplied_list_is_unknown(self) -> None:
+        """A list is mutable: ``[None] * n`` is created to be filled later."""
+        for code, expected in (
+            ("[None] * 2", [Uninferable, Uninferable]),
+            ("2 * [None]", [Uninferable, Uninferable]),
+            ("[None, 1] * 2", [Uninferable, 1, Uninferable, 1]),
+            ("(None,) * 2", [None, None]),
+        ):
+            with self.subTest(code=code):
+                inferred = extract_node(code).inferred()
+                assert len(inferred) == 1
+                elts = inferred[0].elts
+                assert [e if e is Uninferable else e.value for e in elts] == expected
+
+    @staticmethod
+    def test_multiplied_list_of_none_filled_in_place() -> None:
+        node = extract_node("""
+        def fill(items):
+            result = [None] * 2
+            for i in range(2):
+                result[i] = items[i]
+            return result
+
+        fill(unknown)[0] #@
+        """)
+        assert set(node.infer()) == {Uninferable}
+
     @staticmethod
     def test_uninferable_list_concatenation() -> None:
         """The concatenated list would be prohibitively expensive to build.

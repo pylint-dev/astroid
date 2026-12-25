@@ -8,12 +8,11 @@ import inspect
 import random
 
 from astroid import nodes
-from astroid.bases import BoundMethod
 from astroid.context import InferenceContext
 from astroid.exceptions import UseInferenceDefault
 from astroid.inference_tip import inference_tip
 from astroid.manager import AstroidManager
-from astroid.util import Uninferable, UninferableBase, safe_infer
+from astroid.util import UninferableBase, safe_infer
 
 ACCEPTED_ITERABLES_FOR_SAMPLE = (nodes.List, nodes.Set, nodes.Tuple)
 
@@ -102,18 +101,6 @@ def infer_random_sample(node, context: InferenceContext | None = None):
     return iter((new_node,))
 
 
-def _infer_random_sample_call(node, context: InferenceContext | None = None):
-    try:
-        return infer_random_sample(node, context)
-    except UseInferenceDefault:
-        # The standard library fills a list of ``None`` in place, so inferring its
-        # code would give a sample that only contains ``None``.
-        func = safe_infer(node.func, context=context)
-        if isinstance(func, BoundMethod) and func.qname() == "random.Random.sample":
-            return iter((Uninferable,))
-        raise
-
-
 def _looks_like_random_sample(node) -> bool:
     func = node.func
     if isinstance(func, nodes.Attribute):
@@ -125,7 +112,5 @@ def _looks_like_random_sample(node) -> bool:
 
 def register(manager: AstroidManager) -> None:
     manager.register_transform(
-        nodes.Call,
-        inference_tip(_infer_random_sample_call),
-        _looks_like_random_sample,
+        nodes.Call, inference_tip(infer_random_sample), _looks_like_random_sample
     )
