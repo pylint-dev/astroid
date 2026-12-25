@@ -1080,11 +1080,11 @@ class PropertyModel(ObjectModel):
     def attr_fdel(self):
         """``fdel`` is ``None`` unless a deleter was defined."""
         func = self._instance
-        suffix = f"{func.function.name}.deleter"
+        deleter = [func.function.name, "deleter"]
         for node in func.parent.body:
             if isinstance(node, (nodes.FunctionDef, nodes.AsyncFunctionDef)):
                 for dec_name in node.decoratornames():
-                    if dec_name.endswith(suffix):
+                    if dec_name.split(".")[-2:] == deleter:
                         return node
         return nodes.Const(None)
 

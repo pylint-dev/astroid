@@ -4621,6 +4621,22 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         self.assertIsInstance(inferred, objects.Property)
         self.assertTrue(inferred.is_abstract())
 
+    def test_property_fdel_ignores_similar_names(self) -> None:
+        """The deleter of ``max`` is not the deleter of ``x``."""
+        node = extract_node("""
+        class A:
+            @property
+            def x(self): return 1
+            @property
+            def max(self): return 2
+            @max.deleter
+            def max(self): pass
+        A.x.fdel #@
+        """)
+        inferred = next(node.infer())
+        self.assertIsInstance(inferred, nodes.Const)
+        self.assertIsNone(inferred.value)
+
     def test_property_fdel_is_none_without_deleter(self) -> None:
         module = parse(textwrap.dedent("""
                 class ReadOnly:
