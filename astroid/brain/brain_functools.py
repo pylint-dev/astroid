@@ -106,7 +106,10 @@ def _functools_partial_inference(
         for param in function_parameters
         if isinstance(param, nodes.AssignName)
     }
-    if set(call.keyword_arguments) - parameter_names:
+    if (
+        not getattr(inferred_wrapped_function.args, "kwarg", None)
+        and set(call.keyword_arguments) - parameter_names
+    ):
         raise UseInferenceDefault("wrapped function received unknown parameters")
 
     partial_function = objects.PartialFunction(

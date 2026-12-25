@@ -1,0 +1,3 @@
+Fix inference for ``functools.partial`` when the wrapped function accepts variadic keyword arguments.
+
+Refs #3601
