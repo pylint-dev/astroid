@@ -44,6 +44,14 @@ class Meta(type):
 class {0}(metaclass=Meta):
     pass
 """
+TYPING_NEWTYPE_TEMPLATE = """
+class Meta(type):
+    def __call__(self, x):
+        return x
+
+class _NewType(metaclass=Meta):
+    pass
+"""
 TYPING_MEMBERS = set(getattr(typing, "__all__", []))
 
 TYPING_ALIAS = frozenset(
@@ -130,7 +138,11 @@ def infer_typing_typevar_or_newtype(
         # template: a crafted value such as ``"T(Base): #"`` would break out of
         # the identifier position and inject bases and a body into the class.
         # Build the class with a fixed name and assign the real one afterwards.
-        node = extract_node(TYPING_TYPE_TEMPLATE.format("_TypeVar"))
+        if func.qname() == "typing.NewType":
+            # Calling a NewType returns its argument, not an instance of it.
+            node = extract_node(TYPING_NEWTYPE_TEMPLATE)
+        else:
+            node = extract_node(TYPING_TYPE_TEMPLATE.format("_TypeVar"))
     except AstroidSyntaxError as exc:
         raise InferenceError from exc
     node.name = typename
