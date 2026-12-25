@@ -1630,3 +1630,240 @@ def test_property_default_huge_int_does_not_crash() -> None:
     assert len(inferred) == 1
     assert isinstance(inferred[0], bases.Instance)
     assert inferred[0].name == "A"
+
+
+DATACLASS_TRANSFORMS = """
+import dataclasses
+from dataclasses import dataclass, field
+from {module} import dataclass_transform
+
+@dataclass_transform(field_specifiers=(field,))
+def decorator(cls):
+    return dataclass(cls)
+
+@dataclass_transform(field_specifiers=(field,))
+def decorator_with_arguments(*, frozen=False):
+    return dataclass(frozen=frozen)
+
+class Registry:
+    @dataclass_transform(field_specifiers=(field,))
+    def method(self, cls):
+        return dataclass(cls)
+
+registry = Registry()
+
+@dataclass_transform(field_specifiers=(field,))
+class Meta(type):
+    def __new__(mcs, name, bases, namespace):
+        return dataclass(super().__new__(mcs, name, bases, namespace))
+
+class SubMeta(Meta):
+    pass
+
+class WithMeta(metaclass=Meta):
+    pass
+
+class WithSubMeta(metaclass=SubMeta):
+    pass
+
+@dataclass_transform(field_specifiers=(field,))
+class Base:
+    not_a_field: int = 1
+
+    def __init_subclass__(cls):
+        dataclass(cls)
+
+class Child(Base):
+    pass
+"""
+
+parametrize_transform = pytest.mark.parametrize(
+    "class_definition",
+    [
+        "@decorator\nclass A:",
+        "@decorator_with_arguments(frozen=True)\nclass A:",
+        "@registry.method\nclass A:",
+        "class A(metaclass=Meta):",
+        "class A(WithMeta):",
+        "class A(WithSubMeta):",
+        "class A(Base):",
+        "class A(Child):",
+    ],
+)
+
+
+@pytest.mark.parametrize("module", ["typing", "typing_extensions"])
+@parametrize_transform
+def test_dataclass_transform_fields(class_definition: str, module: str) -> None:
+    """Test that the fields of a class using PEP 681 are inferred.
+
+    Regression test for https://github.com/pylint-dev/pylint/issues/7437
+    """
+    code = DATACLASS_TRANSFORMS.format(module=module) + f"""
+{class_definition}
+    name: str
+    items: list = field(default_factory=list)
+    count: int = field(default=1)
+
+A.__class__ #@
+A().name #@
+A().items #@
+A().count #@
+"""
+    module_node = astroid.parse(code)
+    klass = module_node["A"]
+    assert klass.is_dataclass
+    assert set(klass.instance_attrs) == {"name", "items", "count"}
+
+    name, items, count = (stmt.value for stmt in module_node.body[-3:])
+    assert [i.pytype() for i in name.inferred()] == ["builtins.str"]
+    assert [i.pytype() for i in items.inferred()] == ["builtins.list"] * 2
+    assert [i.pytype() for i in count.inferred()] == ["builtins.int"] * 2
+
+
+@parametrize_transform
+def test_dataclass_transform_does_not_generate_init(class_definition: str) -> None:
+    """Test that no ``__init__`` is added: its signature depends on the library."""
+    code = DATACLASS_TRANSFORMS.format(module="typing") + f"""
+{class_definition}
+    name: str
+"""
+    assert "__init__" not in astroid.parse(code)["A"].locals
+
+
+def test_dataclass_transform_marked_class_is_not_a_dataclass() -> None:
+    """Test that the attributes of the marked class itself are not fields."""
+    module = astroid.parse(DATACLASS_TRANSFORMS.format(module="typing"))
+    for name in ("Base", "Meta", "Registry"):
+        assert not module[name].is_dataclass
+    assert not module["Base"].instance_attrs
+
+
+def test_dataclass_transform_on_overload() -> None:
+    """Test that the marker can be on an overload instead of the implementation."""
+    module = astroid.parse("""
+    from typing import dataclass_transform, overload
+
+    @overload
+    @dataclass_transform()
+    def decorator(cls: type) -> type: ...
+    @overload
+    def decorator(cls: None) -> None: ...
+    def decorator(cls):
+        return cls
+
+    @decorator
+    class A:
+        name: str
+    """)
+    assert module["A"].is_dataclass
+
+
+def test_dataclass_transform_unknown_module() -> None:
+    """Test that the name is used if the module of the marker is not installed."""
+    module = astroid.parse("""
+    import missing_module
+    from missing_module import dataclass_transform
+
+    @dataclass_transform()
+    def by_name(cls):
+        return cls
+
+    @missing_module.dataclass_transform()
+    def by_attribute(cls):
+        return cls
+
+    @missing_module.other()
+    def other(cls):
+        return cls
+
+    @missing_module.factories[0]()
+    def subscript(cls):
+        return cls
+
+    @by_name
+    class A:
+        name: str
+
+    @by_attribute
+    class B:
+        name: str
+
+    @other
+    class C:
+        name: str
+
+    @subscript
+    class D:
+        name: str
+    """)
+    assert module["A"].is_dataclass
+    assert module["B"].is_dataclass
+    assert not module["C"].is_dataclass
+    assert not module["D"].is_dataclass
+
+
+def test_dataclass_transform_other_function_with_the_same_name() -> None:
+    """Test that a user-defined ``dataclass_transform`` is not the marker."""
+    module = astroid.parse("""
+    def dataclass_transform():
+        return lambda cls: cls
+
+    @dataclass_transform()
+    def decorator(cls):
+        return cls
+
+    @decorator
+    class A:
+        name: str
+    """)
+    assert not module["A"].is_dataclass
+
+
+def test_dataclass_transform_descriptor_field() -> None:
+    """Test that a field with a descriptor type is not inferred as the descriptor.
+
+    What it returns is known by its ``__get__`` method only, like ``Mapped`` in
+    SQLAlchemy.
+    """
+    node = astroid.extract_node("""
+    from typing import Generic, TypeVar, dataclass_transform
+
+    T = TypeVar("T")
+
+    class Descriptor(Generic[T]):
+        def __get__(self, instance, owner): ...
+
+    class Mapped(Descriptor[T]):
+        pass
+
+    @dataclass_transform()
+    class Base: ...
+
+    class A(Base):
+        name: Mapped[str]
+
+    A().name #@
+    """)
+    assert node.inferred() == [Uninferable]
+
+
+def test_dataclass_inheriting_from_dataclass_transform() -> None:
+    """Test that the ``__init__`` of a transformed base is not used for a dataclass."""
+    module = astroid.parse(DATACLASS_TRANSFORMS.format(module="typing") + """
+class Model(Base):
+    first: int
+
+    def __init__(self, **data):
+        pass
+
+@dataclass
+class A(Model):
+    second: int
+""")
+    assert module["Model"].is_dataclass
+    assert module["A"].is_dataclass
+    assert [a.name for a in module["A"].locals["__init__"][0].args.args] == [
+        "self",
+        "second",
+    ]
