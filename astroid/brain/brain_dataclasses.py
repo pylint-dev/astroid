@@ -6,8 +6,10 @@
 Astroid hook for the dataclasses library.
 
 Support built-in dataclasses, pydantic.dataclasses, and marshmallow_dataclass-annotated
-dataclasses. References:
+dataclasses, and the fields of the classes that use typing.dataclass_transform.
+References:
 - https://docs.python.org/3/library/dataclasses.html
+- https://peps.python.org/pep-0681/
 - https://pydantic-docs.helpmanual.io/usage/dataclasses/
 - https://lovasoa.github.io/marshmallow_dataclass/
 """
@@ -22,6 +24,7 @@ from astroid.brain.helpers import is_class_var
 from astroid.builder import parse
 from astroid.const import PY313_PLUS
 from astroid.exceptions import (
+    AstroidError,
     AstroidSyntaxError,
     InferenceError,
     MroError,
@@ -44,6 +47,8 @@ FIELD_NAME = "field"
 DATACLASS_MODULES = frozenset(
     ("dataclasses", "marshmallow_dataclass", "pydantic.dataclasses")
 )
+DATACLASS_TRANSFORM_DECORATORS = frozenset(("dataclass_transform",))
+DATACLASS_TRANSFORM_MODULES = frozenset(("typing", "typing_extensions"))
 DEFAULT_FACTORY = "_HAS_DEFAULT_FACTORY"  # based on typing.py
 
 
@@ -60,8 +65,66 @@ def is_decorated_with_dataclass(
     )
 
 
-def dataclass_transform(node: nodes.ClassDef) -> nodes.ClassDef:
-    """Rewrite a dataclass to be easily understood by pylint."""
+def _has_dataclass_transform_marker(node: nodes.ClassDef | nodes.FunctionDef) -> bool:
+    """Return True if node is decorated with typing.dataclass_transform."""
+    return node.decorators is not None and any(
+        _looks_like_dataclass_decorator(
+            decorator, DATACLASS_TRANSFORM_DECORATORS, DATACLASS_TRANSFORM_MODULES
+        )
+        for decorator in node.decorators.nodes
+    )
+
+
+def _is_dataclass_transform_decorator(node: nodes.NodeNG) -> bool:
+    """Return True if node is a decorator that creates dataclasses, see PEP 681."""
+    if isinstance(node, nodes.Call):  # decorator with arguments
+        node = node.func
+    inferred = safe_infer(node)
+    if not isinstance(inferred, (nodes.FunctionDef, bases.UnboundMethod)):
+        return False
+
+    # The marker can be on any of the overloads of the function
+    return any(
+        isinstance(function, nodes.FunctionDef)
+        and _has_dataclass_transform_marker(function)
+        for function in inferred.parent.scope().locals.get(inferred.name, ())
+    )
+
+
+def _uses_dataclass_transform(node: nodes.ClassDef) -> bool:
+    """Return True if node is a dataclass because of typing.dataclass_transform.
+
+    The marker is on a decorator, a base class or a metaclass, see PEP 681.
+    """
+    if node.decorators and any(
+        _is_dataclass_transform_decorator(decorator)
+        for decorator in node.decorators.nodes
+    ):
+        return True
+
+    try:
+        for klass in (node, *node.ancestors()):
+            if klass is not node and _has_dataclass_transform_marker(klass):
+                return True
+            metaclass = klass.declared_metaclass()
+            if isinstance(metaclass, nodes.ClassDef) and any(
+                _has_dataclass_transform_marker(meta)
+                for meta in (metaclass, *metaclass.ancestors())
+            ):
+                return True
+    except AstroidError:
+        # Classes built from extensions can have a base that cannot be looked up
+        pass
+    return False
+
+
+def _is_only_transformed(node: nodes.ClassDef) -> bool:
+    """Return True for the dataclasses that dataclass_transform does not handle."""
+    return not is_decorated_with_dataclass(node) and _uses_dataclass_transform(node)
+
+
+def set_dataclass_fields(node: nodes.ClassDef) -> None:
+    """Mark node as a dataclass and add its fields to the instance attributes."""
     node.is_dataclass = True
 
     for assign_node in _get_dataclass_attributes(node):
@@ -74,6 +137,11 @@ def dataclass_transform(node: nodes.ClassDef) -> nodes.ClassDef:
         )
         rhs_node = AstroidManager().visit_transforms(rhs_node)
         node.instance_attrs[name] = [rhs_node]
+
+
+def dataclass_transform(node: nodes.ClassDef) -> nodes.ClassDef:
+    """Rewrite a dataclass to be easily understood by pylint."""
+    set_dataclass_fields(node)
 
     if not _check_generate_dataclass_init(node):
         return node
@@ -186,7 +254,8 @@ def _find_arguments_from_base_classes(
         return pos_only_store, kw_only_store
 
     for base in reversed(mro):
-        if not base.is_dataclass:
+        # The arguments are unknown if the base uses typing.dataclass_transform
+        if not is_decorated_with_dataclass(base):
             continue
         try:
             base_init = base.locals["__init__"][0]
@@ -430,9 +499,23 @@ def infer_dataclass_attribute(
     if value is not None:
         yield from value.infer(context=ctx)
     if annotation is not None:
-        yield from infer_instance_from_annotation(annotation, ctx=ctx)
+        for inferred in infer_instance_from_annotation(annotation, ctx=ctx):
+            if _is_descriptor(inferred) and not is_decorated_with_dataclass(
+                assign.scope()
+            ):
+                yield Uninferable
+            else:
+                yield inferred
     else:
         yield Uninferable
+
+
+def _is_descriptor(node: InferenceResult) -> bool:
+    """Return True if node is an instance of a class with a __get__ method."""
+    if not isinstance(node, bases.Instance):
+        return False
+    klass = node._proxied
+    return any("__get__" in base.locals for base in (klass, *klass.ancestors()))
 
 
 def infer_dataclass_field_call(
@@ -455,7 +538,9 @@ def infer_dataclass_field_call(
 
 
 def _looks_like_dataclass_decorator(
-    node: nodes.NodeNG, decorator_names: frozenset[str] = DATACLASSES_DECORATORS
+    node: nodes.NodeNG,
+    decorator_names: frozenset[str] = DATACLASSES_DECORATORS,
+    module_names: frozenset[str] = DATACLASS_MODULES,
 ) -> bool:
     """Return True if node looks like a dataclass decorator.
 
@@ -480,7 +565,7 @@ def _looks_like_dataclass_decorator(
     return (
         isinstance(inferred, nodes.FunctionDef)
         and inferred.name in decorator_names
-        and inferred.root().name in DATACLASS_MODULES
+        and inferred.root().name in module_names
     )
 
 
@@ -496,7 +581,7 @@ def _looks_like_dataclass_attribute(node: nodes.Unknown) -> bool:
     return (
         isinstance(parent, nodes.AnnAssign)
         and isinstance(scope, nodes.ClassDef)
-        and is_decorated_with_dataclass(scope)
+        and scope.is_dataclass
     )
 
 
@@ -510,12 +595,10 @@ def _looks_like_dataclass_field_call(
     """
     if check_scope:
         stmt = node.statement()
-        scope = stmt.scope()
         if not (
             isinstance(stmt, nodes.AnnAssign)
             and stmt.value is not None
-            and isinstance(scope, nodes.ClassDef)
-            and is_decorated_with_dataclass(scope)
+            and isinstance(stmt.scope(), nodes.ClassDef)
         ):
             return False
 
@@ -527,7 +610,14 @@ def _looks_like_dataclass_field_call(
     if not isinstance(inferred, nodes.FunctionDef):
         return False
 
-    return inferred.name == FIELD_NAME and inferred.root().name in DATACLASS_MODULES
+    if inferred.name != FIELD_NAME or inferred.root().name not in DATACLASS_MODULES:
+        return False
+
+    if not check_scope:
+        return True
+
+    klass = node.statement().scope()
+    return is_decorated_with_dataclass(klass) or _uses_dataclass_transform(klass)
 
 
 def _looks_like_dataclasses(node: nodes.Module) -> bool:
@@ -664,6 +754,10 @@ def register(manager: AstroidManager) -> None:
 
     manager.register_transform(
         nodes.ClassDef, dataclass_transform, is_decorated_with_dataclass
+    )
+
+    manager.register_transform(
+        nodes.ClassDef, set_dataclass_fields, _is_only_transformed
     )
 
     manager.register_transform(
