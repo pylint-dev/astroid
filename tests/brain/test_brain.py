@@ -1125,6 +1125,32 @@ class RandomSampleTest(unittest.TestCase):
         assert len(inferred.elts) == 1
         assert isinstance(inferred.elts[0], Instance)
 
+    def test_unknown_sample_has_unknown_items(self) -> None:
+        """Test that the ``None`` placeholders of the stdlib are not inferred.
+
+        Regression test for https://github.com/pylint-dev/pylint/issues/9340
+        """
+        for call in (
+            "random.sample(population, 2)",
+            "random.sample(population, k=2)",
+            "random.sample([1, 2], k=2)",
+            "random.SystemRandom().sample(population, 2)",
+        ):
+            with self.subTest(call=call):
+                node = astroid.extract_node(f"""
+                import random
+                def func(population):
+                    return {call} #@
+                """)
+                samples = [
+                    inferred
+                    for inferred in node.value.infer()
+                    if inferred is not astroid.Uninferable
+                ]
+                assert samples
+                for sample in samples:
+                    assert set(sample.elts) <= {astroid.Uninferable}
+
 
 class SubprocessTest(unittest.TestCase):
     """Test subprocess brain"""
