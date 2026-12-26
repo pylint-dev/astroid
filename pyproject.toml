@@ -168,6 +168,7 @@ files = [
   "astroid/brain/brain_hypothesis.py",
   "astroid/brain/brain_io.py",
   "astroid/brain/brain_mechanize.py",
+  "astroid/brain/brain_numba.py",
   "astroid/brain/brain_numpy_core_einsumfunc.py",
   "astroid/brain/brain_numpy_core_fromnumeric.py",
   "astroid/brain/brain_numpy_core_function_base.py",
