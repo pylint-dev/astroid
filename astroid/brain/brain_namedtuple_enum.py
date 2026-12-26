@@ -279,7 +279,8 @@ class {name}(tuple):
     def _make(cls, iterable, new=tuple.__new__, len=len):
         return new(cls, iterable)
     def _replace(self, {replace_args}):
-        return self
+        from builtins import tuple as _tuple_new
+        return _tuple_new.__new__(self.__class__)
     def __getnewargs__(self):
         return tuple(self)
 {field_defs}
@@ -288,13 +289,28 @@ class {name}(tuple):
     class_node.locals["_make"] = fake.body[0].locals["_make"]
     class_node.locals["_replace"] = fake.body[0].locals["_replace"]
     class_node.locals["_fields"] = fake.body[0].locals["_fields"]
-    for attr in attributes:
+    normalized_attributes = tuple(
+        unicodedata.normalize("NFKC", attr) for attr in attributes
+    )
+    for normalized in normalized_attributes:
         # Python normalises identifiers to NFKC, so a field named "\u00b5" (MICRO SIGN)
         # is stored by the parser as "\u03bc" (GREEK SMALL LETTER MU). Looking the
         # attribute up under the name as written raises KeyError on a definition
         # namedtuple itself accepts, so use the name the parser actually used.
-        normalized = unicodedata.normalize("NFKC", attr)
         class_node.locals[normalized] = fake.body[0].locals[normalized]
+    class_node._namedtuple_fields = normalized_attributes
+    if "defaults" in call_site.keyword_arguments:
+        defaults_node = util.safe_infer(
+            call_site.keyword_arguments["defaults"], context
+        )
+        if (
+            isinstance(defaults_node, (nodes.Tuple, nodes.List))
+            and len(defaults_node.elts) <= len(normalized_attributes)
+        ):
+            offset = len(normalized_attributes) - len(defaults_node.elts)
+            class_node._namedtuple_defaults = dict(
+                zip(normalized_attributes[offset:], defaults_node.elts)
+            )
     # we use UseInferenceDefault, we can't be a generator so return an iterator
     return iter([class_node])
 
@@ -648,12 +664,13 @@ def infer_enum_class(node: nodes.ClassDef) -> nodes.ClassDef:
 def infer_typing_namedtuple_class(class_node, context: InferenceContext | None = None):
     """Infer a subclass of typing.NamedTuple."""
     # Check if it has the corresponding bases
-    annassigns_fields = [
-        annassign.target.name
+    annassigns = [
+        annassign
         for annassign in class_node.body
         if isinstance(annassign, nodes.AnnAssign)
         and isinstance(annassign.target, nodes.AssignName)
     ]
+    annassigns_fields = [annassign.target.name for annassign in annassigns]
     code = dedent("""
     from collections import namedtuple
     namedtuple({typename!r}, {fields!r})
@@ -663,6 +680,13 @@ def infer_typing_namedtuple_class(class_node, context: InferenceContext | None =
         generated_class_node = next(infer_named_tuple(node, context))
     except StopIteration as e:
         raise InferenceError(node=node, context=context) from e
+    field_defaults = {
+        unicodedata.normalize("NFKC", annassign.target.name): annassign.value
+        for annassign in annassigns
+        if annassign.value is not None
+    }
+    if field_defaults:
+        generated_class_node._namedtuple_defaults = field_defaults
     for method in class_node.mymethods():
         generated_class_node.locals[method.name] = [method]
 

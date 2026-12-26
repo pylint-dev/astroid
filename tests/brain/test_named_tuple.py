@@ -397,3 +397,127 @@ def test_typing_namedtuple_unresolved_factory_keeps_fields(factory) -> None:
     assert inferred.name == "Client"
     assert list(inferred.instance_attrs) == ["value"]
     assert inferred.getattr("_replace")
+
+    def test_namedtuple_getitem_and_slicing(self) -> None:
+        """Indexing and slicing namedtuple / NamedTuple instances infers arguments.
+
+        https://github.com/pylint-dev/astroid/issues/182
+        """
+        vals, slices, errors = builder.extract_node("""
+        from collections import namedtuple
+        from typing import NamedTuple
+        class Idx:
+            def __index__(self): return 1
+        T = namedtuple('Triple', 'a b c'); c = T(1, 2, 3)
+        ua, ub, _ = T(5, 6, 7)
+        P = namedtuple('P', 'x y', defaults=(2,))
+        class TP(NamedTuple):
+            x: int; y: str
+        class TPD(NamedTuple):
+            x: int; y: str = 'two'; z: int | None = None
+        Empty = namedtuple('Empty', '')
+        (c[0], c[-1], c[Idx()], T(c=3, a=1, b=2)[0], T(1, b=2, c=3)[2],  #@
+         T(*(10, 20, 30))[0], T(**{'a': 30, 'b': 40, 'c': 50})[1], ua, ub,
+         namedtuple('R', 'a def', rename=True)(7, 8)[1], P(1)[0], P(1)[1], P(1, 3)[1],
+         namedtuple('PN', 'x y', defaults=None)(1, 2)[1],
+         namedtuple('PB', 'x y', defaults=(1, 2, 3))(4, 5)[0],
+         TP(1, 'two')[0], TP(1, 'two')[1], TPD(1)[0], TPD(1)[1], TPD(1)[2],
+         NamedTuple('FP', [('x', int), ('y', str)])(1, 'two')[1])
+        (c[0:2], c[::-1], c[3:3], Empty()[:]) #@
+        (c[5], c["a"], Empty()[0]) #@
+        """)
+        expected = (1, 3, 2, 1, 3, 10, 40, 5, 6, 8, 1, 2, 3, 2, 4)
+        expected += (1, "two", 1, "two", None, "two")
+        for node, exp in zip(vals.elts, expected, strict=True):
+            res = next(node.infer())
+            assert isinstance(res, nodes.Const) and res.value == exp
+        for node, exp in zip(slices.elts, ([1, 2], [3, 2, 1], [], []), strict=True):
+            res = next(node.infer())
+            assert isinstance(res, nodes.Tuple) and [e.value for e in res.elts] == exp
+        for bad in errors.elts:
+            with pytest.raises(InferenceError):
+                next(bad.infer())
+
+    def test_namedtuple_getitem_factory_and_context(self) -> None:
+        p_ref, p_slice, s_ref, vals, unks = builder.extract_node("""
+        from collections import namedtuple
+        from typing import NamedTuple
+        Point = namedtuple('Point', 'x y')
+        def make(a=100, b=200): return Point(a, b)
+        p, s = make(1, 2), make(unknown, 9)[0:1]
+        v = 1 if cond else 2
+        DEF = 10 if cond else 20
+        PointDef = namedtuple('PointDef', 'x y', defaults=(DEF,))
+        def make_def(a=100): return PointDef(a)
+        b = Point(10, 20) if cond else Point(30, 40)
+        class TPoint(NamedTuple):
+            x: int; y: str
+            def first(self): return self[0]
+        x = make(x, 1)[0]
+        p #@
+        p[0:1] #@
+        s #@
+        (p[0], p[1], make()[0], make(unknown, 9)[1], make_def(unknown)[1],  #@
+         make_def(unknown)[0:2][1], b[0], TPoint(42, 'x').first(),
+         make(make(11, 22), 33)[0][0])
+        (make(unknown, 9)[0], s[0], make(v, 9)[0], make_def(unknown)[0], x) #@
+        """)
+        ctx = InferenceContext()
+        inferred_p = list(p_ref.infer(ctx))
+        assert len(inferred_p) == 1
+        ctx.nodes_inferred = ctx.max_inferred + 1
+        for _ in range(InferenceContext.max_inferred + 5):
+            assert next(vals.elts[0].infer()).value == 1
+        assert inferred_p[0].getitem(nodes.Const(0)).value == 1
+        sl = next(p_slice.infer())
+        assert isinstance(sl, nodes.Tuple) and [e.value for e in sl.elts] == [1]
+        unk_sl = next(s_ref.infer())
+        assert isinstance(unk_sl, nodes.Tuple) and unk_sl.elts == [util.Uninferable]
+        exp_vals = ([1], [2], [100], [9], [10, 20], [10, 20], [10, 30], [42], [11])
+        for node, exp in zip(vals.elts, exp_vals, strict=True):
+            assert [res.value for res in node.infer()] == exp
+        for node in unks.elts:
+            assert list(node.infer()) == [util.Uninferable]
+
+    def test_namedtuple_getitem_subclasses_overrides_and_errors(self) -> None:
+        vals, replaced, cls_node, insts, bad_calls = builder.extract_node("""
+        from collections import namedtuple
+        from typing import NamedTuple
+        class Sub1(namedtuple('Base', 'a b')): pass
+        class Point(NamedTuple):
+            x: int; y: str
+        class Sub2(Point): pass
+        class Custom(NamedTuple):
+            x: int; y: str
+            def __getitem__(self, i): return 'custom'
+        class SubNew(Point):
+            def __new__(cls, x): return super().__new__(cls, x, 'fixed')
+        class _tuple_new(NamedTuple):
+            a: int
+            def custom(self): return 42
+        p2 = Point(1, 'two')._replace(x=10)
+        f = namedtuple('Pair', 'a b')
+        class Plain: pass
+        class FromUnknown(UnknownBase): pass
+        class BadMro(int, int): pass
+        (Sub1(1, 2)[0], Sub2(1, 'two')[1], Custom(1, 'two')[0],  #@
+         _tuple_new(1)._replace(a=2).custom())
+        p2 #@
+        f #@
+        (Plain(), FromUnknown(), BadMro()) #@
+        (SubNew(1)[0], p2[0], f(1)[0], f(1, 2, 3)[0],  #@
+         f(1, z=2)[0], f(1, a=2)[0], f(*unknown)[0], f(**unknown)[0])
+        """)
+        for node, exp in zip(vals.elts, (1, "two", "custom", 42), strict=True):
+            assert next(node.infer()).value == exp
+        rep = next(replaced.infer())
+        assert isinstance(rep, bases.Instance) and rep.name == "Point"
+        cls = next(cls_node.infer())
+        assert isinstance(cls, nodes.ClassDef)
+        for ctx in (None, InferenceContext()):
+            assert isinstance(next(cls.infer_call_result(None, ctx)), bases.Instance)
+        for inst_node in insts.elts:
+            assert isinstance(next(inst_node.infer()), bases.Instance)
+        for bad_call in bad_calls.elts:
+            with pytest.raises(InferenceError):
+                next(bad_call.infer())
