@@ -1126,7 +1126,7 @@ class RandomSampleTest(unittest.TestCase):
         assert isinstance(inferred.elts[0], Instance)
 
     def test_unknown_sample_has_unknown_items(self) -> None:
-        """Test that the ``None`` placeholders of the stdlib are not inferred.
+        """Test that the items are not ``None`` when the sample is unknown.
 
         Regression test for https://github.com/pylint-dev/pylint/issues/9340
         """
