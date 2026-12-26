@@ -13,7 +13,7 @@ from __future__ import annotations
 import io
 import itertools
 import os
-from collections.abc import Generator, Iterable, Iterator, Sequence
+from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
 from functools import cached_property, lru_cache
 from typing import TYPE_CHECKING, ClassVar, Literal, NoReturn, Self
 
@@ -1878,6 +1878,8 @@ class ClassDef(
     _metaclass: NodeNG | None = None
     _metaclass_hack = False
     hide = False
+    _namedtuple_fields: tuple[str, ...] | None = None
+    _namedtuple_defaults: Mapping[str, SuccessfulInferenceResult] | None = None
     type = property(
         _class_type,
         doc=(
@@ -2139,7 +2141,82 @@ class ClassDef(
                 context.callcontext.callee = dunder_call
             yield from dunder_call.infer_call_result(caller, context)
         else:
+            if context is not None and context.callcontext is not None:
+                namedtuple_instance = self._instantiate_namedtuple(context)
+                if namedtuple_instance is not None:
+                    yield namedtuple_instance
+                    return
             yield self.instantiate_class()
+
+    def _find_namedtuple_ancestor(self, context: InferenceContext) -> ClassDef | None:
+        if self._namedtuple_fields is None and not self.bases:
+            return None
+        if self._namedtuple_fields is not None:
+            mro = [self]
+        else:
+            try:
+                mro = self.mro(context)
+            except MroError:
+                return None
+        for cls in mro:
+            if "__new__" in cls.locals or "__getitem__" in cls.locals:
+                return None
+            if cls._namedtuple_fields is not None:
+                return cls
+        return None
+
+    def _instantiate_namedtuple(
+        self, context: InferenceContext
+    ) -> objects.NamedTupleInstance | None:
+        # pylint: disable-next=import-outside-toplevel
+        from astroid import arguments, objects
+
+        nt_cls = self._find_namedtuple_ancestor(context)
+        if nt_cls is None:
+            return None
+
+        assert nt_cls._namedtuple_fields is not None
+        assert context.callcontext is not None
+        call_site = arguments.CallSite(
+            context.callcontext, context.extra_context, context=copy_context(context)
+        )
+        if call_site.has_invalid_arguments() or call_site.has_invalid_keywords():
+            return None
+
+        fields = nt_cls._namedtuple_fields
+        pos_args = call_site.positional_arguments
+        kw_args = call_site.keyword_arguments
+        if len(pos_args) > len(fields):
+            return None
+
+        remaining_fields = fields[len(pos_args) :]
+        if not set(kw_args).issubset(remaining_fields):
+            return None
+
+        defaults = nt_cls._namedtuple_defaults or {}
+        elts: list[InferenceResult] = list(pos_args)
+        default_indices: set[int] = set()
+        for field in remaining_fields:
+            if field in kw_args:
+                elts.append(kw_args[field])
+            elif field in defaults:
+                default_indices.add(len(elts))
+                elts.append(defaults[field])
+            else:
+                return None
+
+        outer_context = next(iter(context.extra_context.values()), None)
+        call_context = (
+            outer_context
+            if outer_context is not None and outer_context.callcontext is not None
+            else None
+        )
+        return objects.NamedTupleInstance(
+            self,
+            elts,
+            call_context=call_context,
+            default_indices=frozenset(default_indices),
+        )
 
     def scope_lookup(
         self, node: LookupMixIn, name: str, offset: int = 0
