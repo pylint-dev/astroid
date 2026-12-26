@@ -9,8 +9,9 @@ from unittest.mock import patch
 
 import pytest
 
-from astroid import builder, nodes, util
-from astroid.exceptions import AttributeInferenceError
+from astroid import bases, builder, nodes, util
+from astroid.context import InferenceContext
+from astroid.exceptions import AttributeInferenceError, InferenceError
 
 
 class NamedTupleTest(unittest.TestCase):
