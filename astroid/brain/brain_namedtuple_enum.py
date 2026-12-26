@@ -303,10 +303,9 @@ class {name}(tuple):
         defaults_node = util.safe_infer(
             call_site.keyword_arguments["defaults"], context
         )
-        if (
-            isinstance(defaults_node, (nodes.Tuple, nodes.List))
-            and len(defaults_node.elts) <= len(normalized_attributes)
-        ):
+        if isinstance(defaults_node, (nodes.Tuple, nodes.List)) and len(
+            defaults_node.elts
+        ) <= len(normalized_attributes):
             offset = len(normalized_attributes) - len(defaults_node.elts)
             class_node._namedtuple_defaults = dict(
                 zip(normalized_attributes[offset:], defaults_node.elts)
