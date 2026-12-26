@@ -29,11 +29,20 @@ def _looks_like_parents_subscript(node: nodes.Subscript) -> bool:
         value = next(node.value.infer())
     except (InferenceError, StopIteration):
         return False
-    parents = "builtins.tuple" if PY313 else "pathlib._PathParents"
+    if PY313:
+        # TODO: Remove this branch when Python 3.13 support is dropped.
+        # Only Python 3.13 returns a plain tuple, built in pathlib._abc,
+        # for ``parents``. Every other version returns ``_PathParents``.
+        # Only match tuples built by pathlib. Inferred tuples can be
+        # parentless, so calling root() on them is not always safe.
+        return isinstance(value, nodes.Tuple) and any(
+            isinstance(parent, nodes.Module) and parent.name == "pathlib._abc"
+            for parent in value.node_ancestors()
+        )
     return (
         isinstance(value, bases.Instance)
         and isinstance(value._proxied, nodes.ClassDef)
-        and value.qname() == parents
+        and value.qname() == "pathlib._PathParents"
     )
 
 

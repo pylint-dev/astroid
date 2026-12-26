@@ -778,3 +778,49 @@ class NamespacePthParserTest(unittest.TestCase):
     def test_parse_returns_empty_when_no_match(self) -> None:
         self.assertEqual(_parse_pth_package_parts("# comment only"), ())
         self.assertEqual(_parse_pth_package_parts(""), ())
+
+
+@pytest.fixture(name="fruit_package")
+def fixture_fruit_package(tmp_path, monkeypatch) -> Iterator[str]:
+    """A package that imports itself, in a directory of ``sys.path``.
+
+    Yield the path of its ``__init__.py`` through a symbolic link.
+    """
+    real = tmp_path / "real" / "fruit"
+    real.mkdir(parents=True)
+    (real / "__init__.py").write_text("from fruit import apple\n", encoding="utf-8")
+    (real / "apple.py").write_text('color = "red"\n', encoding="utf-8")
+    link = tmp_path / "link"
+    link.mkdir()
+    (link / "fruit").symlink_to(real, target_is_directory=True)
+    monkeypatch.syspath_prepend(str(real.parent))
+    yield str(link / "fruit" / "__init__.py")
+    astroid.MANAGER.astroid_cache.pop("fruit", None)
+    astroid.MANAGER.astroid_cache.pop("fruit.apple", None)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Symbolic links need privileges")
+def test_package_importing_itself_through_a_symlink(fruit_package: str) -> None:
+    """A package reached through a symbolic link is built only once.
+
+    The import system finds the real file, which is the one already built.
+    Building it again for each ``from fruit import apple`` never ends.
+    """
+    package = astroid.MANAGER.ast_from_file(fruit_package, "fruit")
+    assert astroid.MANAGER.ast_from_module_name("fruit", use_cache=False) is package
+    (apple,) = package.igetattr("apple")
+    assert isinstance(apple, Module)
+    assert apple.name == "fruit.apple"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Symbolic links need privileges")
+def test_ast_from_file_replaces_a_cached_module_without_file(
+    fruit_package: str,
+) -> None:
+    """A cached module that has no file is not the file that is asked for."""
+    without_file = Module("fruit")
+    assert without_file.file is None
+    astroid.MANAGER.astroid_cache["fruit"] = without_file
+    package = astroid.MANAGER.ast_from_file(fruit_package, "fruit")
+    assert package is not without_file
+    assert package.file == fruit_package

@@ -45,11 +45,13 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Check out code from GitHub
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.14
         id: python
-        uses: actions/setup-python@v7.1.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
           check-latest: true
@@ -61,7 +63,7 @@ jobs:
           pip install .
 
       - name: Run in-process benchmarks
-        uses: CodSpeedHQ/action@v5.8.0
+        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
           mode: simulation
           # Skip cold_lint here — it shells out to a subprocess that
@@ -74,11 +76,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out code from GitHub
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.14
         id: python
-        uses: actions/setup-python@v7.1.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
           check-latest: true
@@ -94,7 +98,7 @@ jobs:
           pip install .
 
       - name: Run cold-start benchmarks
-        uses: CodSpeedHQ/action@v5.8.0
+        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
           mode: walltime
           run: pytest tests/benchmarks/ --codspeed -k "cold_lint"

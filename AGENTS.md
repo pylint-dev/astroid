@@ -109,3 +109,30 @@ pytest --cov --cov-branch --cov-report=term-missing tests/<test file>.py -k "<te
 
 Each new or changed line in the diff should be absent from the `Missing` column, and no
 branch involving it should be listed as partial.
+
+## Running pylint's primer
+
+The primer shows what a change in astroid does to pylint: it lints big open source
+projects with the astroid of `main` and with yours, and lists the messages that differ.
+Cloning these projects takes gigabytes, so use the clones that pylint already has.
+
+**Rule: launch the primer with `script/pylint_primer.py`, and always use `--clones-from`
+with the main checkout of pylint.**
+
+```shell
+python script/pylint_primer.py --pylint ../pylint --clones-from ../pylint/tests/.pylint_primer_tests
+```
+
+- Replace `../pylint` by the path of your main checkout of pylint, not one of its
+  worktrees: only the main checkout has the clones.
+- Commit your change first. The script lints the last commit of your worktree, and
+  ignores what is not committed.
+- Add `--packages flask` to lint a single project, to check quickly that everything
+  works. Launch it on all the projects before you conclude that a change has no effect.
+- Do not launch it twice at the same time, even from two worktrees: they write in the
+  same directory. If you have to, give each of them its own `--workdir`.
+- The script warns if pylint is not at the commit that the continuous integration uses.
+  Do not check out this commit in the main checkout, someone else may be working there.
+  If you need the exact same result, give a worktree of pylint at this commit to
+  `--pylint`, and keep the main checkout in `--clones-from`.
+- Never edit or delete the clones: all the worktrees of pylint and astroid use them.

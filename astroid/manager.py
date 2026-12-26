@@ -25,6 +25,7 @@ from astroid.modutils import (
     NoSourceFile,
     _cache_normalize_path_,
     _has_init,
+    cached_os_listdir,
     cached_os_path_isfile,
     file_info_from_modpath,
     get_source_file,
@@ -46,6 +47,13 @@ def safe_repr(obj: Any) -> str:
         return repr(obj)
     except Exception:  # pylint: disable=broad-except
         return "???"
+
+
+def _is_same_file(first: str | None, second: str) -> bool:
+    """Whether both paths lead to the same file, through a symbolic link or not."""
+    if first is None:
+        return False
+    return first == second or os.path.realpath(first) == os.path.realpath(second)
 
 
 class AstroidManager:
@@ -157,11 +165,9 @@ class AstroidManager:
         except NoSourceFile:
             pass
         # Second attempt on the cache after get_source_file().
-        if (
-            modname in self.astroid_cache
-            and self.astroid_cache[modname].file == filepath
-        ):
-            return self.astroid_cache[modname]
+        cached = self.astroid_cache.get(modname)
+        if cached is not None and _is_same_file(cached.file, filepath):
+            return cached
         if source:
             try:
                 return AstroidBuilder(self).file_build(filepath, modname)
@@ -491,6 +497,7 @@ class AstroidManager:
             LookupMixIn.lookup,
             _cache_normalize_path_,
             _has_init,
+            cached_os_listdir,
             cached_os_path_isfile,
             util.is_namespace,
             ObjectModel.attributes,

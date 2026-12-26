@@ -144,6 +144,7 @@ Contributors
 - ioanatia <ioanatia@users.noreply.github.com>
 - inchang-ing <291394088@qq.com>
 - hatemadi15 <hatem.madi15@gmail.com>
+- haigou-web <326383411@qq.com>
 - chuenchen309 <48723787+chuenchen309@users.noreply.github.com>
 - alm <alonme@users.noreply.github.com>
 - adarshsm <adarshmudugal@gmail.com>
@@ -274,7 +275,6 @@ Contributors
 - Alexander Presnyakov <flagist0@gmail.com>
 - Alberto <214285136+aipd506@users.noreply.github.com>
 - Ahmed Azzaoui <ahmed.azzaoui@engie.com>
-- haigou-web <326383411@qq.com>
 
 Co-Author
 ---------

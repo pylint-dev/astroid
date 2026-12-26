@@ -16,24 +16,6 @@ Astroid
    :target: https://results.pre-commit.ci/latest/github/pylint-dev/astroid/main
    :alt: pre-commit.ci status
 
-.. |tidelift_logo| image:: https://raw.githubusercontent.com/pylint-dev/astroid/main/doc/media/Tidelift_Logos_RGB_Tidelift_Shorthand_On-White.png
-   :width: 200
-   :alt: Tidelift
-
-.. list-table::
-   :widths: 10 100
-
-   * - |tidelift_logo|
-     - Professional support for astroid is available as part of the
-       `Tidelift Subscription`_.  Tidelift gives software development teams a single source for
-       purchasing and maintaining their software, with professional grade assurances
-       from the experts who know it best, while seamlessly integrating with existing
-       tools.
-
-.. _Tidelift Subscription: https://tidelift.com/subscription/pkg/pypi-astroid?utm_source=pypi-astroid&utm_medium=referral&utm_campaign=readme
-
-
-
 What's this?
 ------------
 
@@ -87,3 +69,19 @@ either `tox` or `pytest`::
 
     tox
     pytest
+
+Support
+-------
+
+You can support the maintainers of astroid with `GitHub Sponsors`_, using the
+"Sponsor" button of the `astroid repository`_.
+
+.. _GitHub Sponsors: https://github.com/sponsors
+.. _`astroid repository`: https://github.com/pylint-dev/astroid
+
+Security
+--------
+
+To report a security vulnerability, please use `GitHub's private vulnerability reporting`_.
+
+.. _`GitHub's private vulnerability reporting`: https://github.com/pylint-dev/astroid/security/advisories/new

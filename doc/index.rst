@@ -44,19 +44,18 @@ of figuring out the dynamic nature of Python.
 Support
 -------
 
-.. image:: media/Tidelift_Logos_RGB_Tidelift_Shorthand_On-White.png
-   :width: 75
-   :alt: Tidelift
-   :align: left
-   :class: tideliftlogo
+You can support the maintainers of astroid with `GitHub Sponsors`_, using the
+"Sponsor" button of the `astroid repository`_.
 
-Professional support for astroid is available as part of the `Tidelift
-Subscription`_.  Tidelift gives software development teams a single source for
-purchasing and maintaining their software, with professional grade assurances
-from the experts who know it best, while seamlessly integrating with existing
-tools.
+.. _GitHub Sponsors: https://github.com/sponsors
+.. _`astroid repository`: https://github.com/pylint-dev/astroid
 
-.. _Tidelift Subscription: https://tidelift.com/subscription/pkg/pypi-astroid?utm_source=pypi-astroid&utm_medium=referral&utm_campaign=readme
+Security
+--------
+
+To report a security vulnerability, please use `GitHub's private vulnerability reporting`_.
+
+.. _`GitHub's private vulnerability reporting`: https://github.com/pylint-dev/astroid/security/advisories/new
 
 
 

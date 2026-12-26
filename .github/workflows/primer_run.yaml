@@ -1,0 +1,269 @@
+# Lint open source projects with pylint's primer and the astroid of the pull
+# request. The result for the astroid of 'main' is never computed here: it is
+# downloaded from 'Primer / Main'. 'Primer / Comment' then posts the messages
+# that differ on the pull request. Pylint is pinned in
+# .github/primer_pylint_sha.txt.
+# Run it locally with: python script/pylint_primer.py --pylint ../pylint
+
+name: Primer / Run
+
+on:
+  pull_request:
+    paths:
+      - "astroid/**"
+      - ".github/workflows/primer_run.yaml"
+      - ".github/primer_pylint_sha.txt"
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # These two need to be the SAME as in 'Primer / Main'
+  CACHE_VERSION: 1
+  KEY_PREFIX: venv-primer
+
+permissions:
+  contents: read
+
+jobs:
+  run-primer:
+    name: Run / batch index ${{ matrix.batchIdx }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # These three need to be the SAME as in 'Primer / Main' and 'Primer / Comment'
+        python-version: ["3.14"]
+        batches: [4]
+        batchIdx: [0, 1, 2, 3]
+    steps:
+      - name: Check out astroid from GitHub
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: astroid
+          # The merge commit and its parents: 'main' is HEAD^1
+          fetch-depth: 2
+          persist-credentials: false
+      # Pinned on purpose, upgraded by script/bump_primer_pylint.py
+      - name: Get the commit of pylint
+        id: pylint-sha
+        run: echo "sha=$(cat astroid/.github/primer_pylint_sha.txt)" >> $GITHUB_OUTPUT
+      - name: Download last 'main' run info
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PYLINT_SHA_ARTIFACT: primer_pylint_sha
+          OUTPUT_ARTIFACT:
+            primer_output_main_${{ matrix.python-version }}_batch${{ matrix.batchIdx }}
+        with:
+          script: |
+            const { PYLINT_SHA_ARTIFACT, OUTPUT_ARTIFACT } = process.env
+            const fs = require('fs');
+            const workflow = {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: ".github/workflows/primer_run_main.yaml",
+            };
+            const { stdout } = await exec.getExecOutput("git", ["-C", "astroid", "rev-parse", "HEAD^1"]);
+            const mainSha = stdout.trim()
+            let lastRunMain
+            try {
+              // Look up the run by commit first: listing the latest runs sometimes
+              // returns a stale page, with old runs only.
+              const runsOfCommit = await github.rest.actions.listWorkflowRuns({ ...workflow, head_sha: mainSha });
+              lastRunMain = runsOfCommit.data.workflow_runs.find((run) => run.conclusion === "success")
+              if (!lastRunMain) {
+                // Right after a merge the primer of the new commit is still running,
+                // and it is cancelled if another merge follows.
+                const lastRuns = await github.rest.actions.listWorkflowRuns({ ...workflow, branch: "main", status: "success" });
+                lastRunMain = lastRuns.data.workflow_runs[0]
+                if (lastRunMain) {
+                  core.notice(
+                    `No successful primer run on 'main' for ${mainSha}, using the one of ${lastRunMain.head_sha}. ` +
+                    "The comment can contain the effect of what was merged in between."
+                  )
+                }
+              }
+            } catch (error) {
+              if (error.status !== 404) {
+                throw error
+              }
+            }
+            if (!lastRunMain) {
+              core.setFailed(
+                "'Primer / Main' never succeeded on 'main', there is nothing to compare with. " +
+                "This is expected in the pull request that adds the workflow."
+              )
+              return
+            }
+            console.log("Last run on main:")
+            console.log(lastRunMain.html_url)
+            const artifacts_main = await github.rest.actions.listWorkflowRunArtifacts({
+               owner: context.repo.owner,
+               repo: context.repo.repo,
+               run_id: lastRunMain.id,
+            });
+            const artifactsByName = new Map(
+              artifacts_main.data.artifacts
+                .filter((artifact) => !artifact.expired)
+                .map((artifact) => [artifact.name, artifact])
+            );
+            for (const name of [PYLINT_SHA_ARTIFACT, OUTPUT_ARTIFACT]) {
+              if (!artifactsByName.has(name)) {
+                core.setFailed(
+                  `The artifact ${name} of ${lastRunMain.html_url} is missing or expired. ` +
+                  "Launch 'Primer / Main' by hand, then run this job again."
+                )
+                return
+              }
+              const downloaded = await github.rest.actions.downloadArtifact({
+                 owner: context.repo.owner,
+                 repo: context.repo.repo,
+                 artifact_id: artifactsByName.get(name).id,
+                 archive_format: "zip",
+              });
+              fs.writeFileSync(`${name}.zip`, Buffer.from(downloaded.data));
+            }
+      # The same pylint on both sides, or its changes would look like the effect
+      # of the pull request.
+      - name: Check that 'main' was linted with the same pylint
+        env:
+          PYLINT_SHA: ${{ steps.pylint-sha.outputs.sha }}
+        run: |
+          unzip primer_pylint_sha.zip primer_pylint_sha.txt -d "$RUNNER_TEMP"
+          MAIN_PYLINT_SHA=$(cat "$RUNNER_TEMP/primer_pylint_sha.txt")
+          if [ "$MAIN_PYLINT_SHA" != "$PYLINT_SHA" ]; then
+            echo "::error ::'main' was linted with pylint $MAIN_PYLINT_SHA and this pull request pins $PYLINT_SHA: there is nothing to compare with. This is expected in a pull request that upgrades the pin."
+            exit 1
+          fi
+      - name: Check out pylint from GitHub
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: pylint-dev/pylint
+          ref: ${{ steps.pylint-sha.outputs.sha }}
+          path: pylint
+          persist-credentials: false
+      - name: Set up Python ${{ matrix.python-version }}
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          check-latest: true
+
+      - name: Restore Python virtual environment
+        id: cache-venv
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: venv
+          key: >-
+            ${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{
+            env.KEY_PREFIX }}-${{ env.CACHE_VERSION }}-${{
+            hashFiles('pylint/pyproject.toml', 'pylint/requirements_test*.txt') }}
+      - name: Create Python virtual environment
+        if: steps.cache-venv.outputs.cache-hit != 'true'
+        working-directory: pylint
+        run: |
+          python -m venv ../venv
+          . ../venv/bin/activate
+          python -m pip install --upgrade pip
+          pip install --upgrade --requirement requirements_test.txt
+      # Explicit because of 'cancel-in-progress: true'
+      - name: Save Python virtual environment
+        if: steps.cache-venv.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: venv
+          key: >-
+            ${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{
+            env.KEY_PREFIX }}-${{ env.CACHE_VERSION }}-${{
+            hashFiles('pylint/pyproject.toml', 'pylint/requirements_test*.txt') }}
+      # The cached venv contains the pylint that was installed when the cache was
+      # created, which can be stale.
+      - name: Install pylint from its checkout
+        run: |
+          . venv/bin/activate
+          pip install ./pylint --no-deps
+
+      - name: Get commit string
+        id: commitstring
+        working-directory: pylint
+        run: |
+          . ../venv/bin/activate
+          python tests/primer/__main__.py prepare --make-commit-string
+          output=$(python tests/primer/__main__.py prepare --read-commit-string)
+          echo "commitstring=$output" >> $GITHUB_OUTPUT
+      - name: Restore projects cache
+        id: cache-projects
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: pylint/tests/.pylint_primer_tests/
+          key: >-
+            ${{ runner.os }}-${{ matrix.python-version }}-${{
+            steps.commitstring.outputs.commitstring }}-primer
+      - name: Regenerate cache
+        if: steps.cache-projects.outputs.cache-hit != 'true'
+        working-directory: pylint
+        run: |
+          . ../venv/bin/activate
+          python tests/primer/__main__.py prepare --clone
+      - name: Save projects cache
+        if: steps.cache-projects.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: pylint/tests/.pylint_primer_tests/
+          key: >-
+            ${{ runner.os }}-${{ matrix.python-version }}-${{
+            steps.commitstring.outputs.commitstring }}-primer
+      - name: Check cache
+        working-directory: pylint
+        run: |
+          . ../venv/bin/activate
+          python tests/primer/__main__.py prepare --check
+
+      - name: Unzip the output of 'main'
+        env:
+          OUTPUT:
+            output_${{ matrix.python-version }}_main_batch${{ matrix.batchIdx }}.txt
+          ARTIFACT:
+            primer_output_main_${{ matrix.python-version }}_batch${{ matrix.batchIdx }}
+        run: unzip "$ARTIFACT.zip" "$OUTPUT" -d pylint/tests/.pylint_primer_tests/
+      - name: Run pylint primer with the astroid of the pull request
+        id: run-primer
+        working-directory: pylint
+        env:
+          BATCHES: ${{ matrix.batches }}
+          BATCH_IDX: ${{ matrix.batchIdx }}
+        run: |
+          . ../venv/bin/activate
+          pip install ../astroid --no-deps
+          python tests/primer/__main__.py run --type=pr --batches="$BATCHES" --batchIdx="$BATCH_IDX" 2>warnings.txt
+      - name: Echo warnings
+        if: (success() || failure()) && steps.run-primer.outcome != 'skipped'
+        working-directory: pylint
+        run: |
+          WARNINGS=$(head -c 65000 < warnings.txt)
+          if [[ $WARNINGS ]]
+          then echo "::warning ::$WARNINGS"
+          fi
+      - name: Upload output of 'main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name:
+            primer_output_main_${{ matrix.python-version }}_batch${{ matrix.batchIdx }}
+          path: >-
+            pylint/tests/.pylint_primer_tests/output_${{ matrix.python-version
+            }}_main_batch${{ matrix.batchIdx }}.txt
+      - name: Upload output of the pull request
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name:
+            primer_output_pr_${{ matrix.python-version }}_batch${{ matrix.batchIdx }}
+          path: >-
+            pylint/tests/.pylint_primer_tests/output_${{ matrix.python-version
+            }}_pr_batch${{ matrix.batchIdx }}.txt

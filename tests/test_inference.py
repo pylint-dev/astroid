@@ -1311,6 +1311,39 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         first = next(ast_node.infer())
         self.assertEqual(first, util.Uninferable)
 
+    def test_binary_op_int_and_bool_keeps_operand_order(self) -> None:
+        """bool is a subclass of int, so the reflected method of the right
+        operand is tried first. It must not swap the operands.
+        """
+        ast_nodes = extract_node("""
+        10 % True #@
+        7 - True #@
+        7 // True #@
+        3 / True #@
+        2 ** True #@
+        255 << False #@
+        1.5 - True #@
+        x = 7
+        x -= True
+        x #@
+        """)
+        expected = [0, 6, 7, 3.0, 2, 255, 0.5, 6]
+        for node, expected_value in zip(ast_nodes, expected, strict=True):
+            inferred = next(node.infer())
+            self.assertIsInstance(inferred, nodes.Const)
+            self.assertEqual(inferred.value, expected_value)
+
+    def test_binary_op_reflected_str_mod_does_not_format(self) -> None:
+        """str.__rmod__ and bytes.__rmod__ return NotImplemented."""
+        ast_nodes = extract_node("""
+        () % 'abc' #@
+        None % 'x%s' #@
+        () % b'x' #@
+        """)
+        for node in ast_nodes:
+            self.assertEqual(next(node.infer()), util.Uninferable)
+            self.assertEqual(len(node.type_errors()), 1)
+
     @pytest.mark.filterwarnings("error::DeprecationWarning")
     def test_binary_op_not_used_in_boolean_context(self) -> None:
         ast_node = extract_node("not NotImplemented")
@@ -2469,6 +2502,65 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         for node, final_value in zip(ast, final_values):
             assert node.targets[0].inferred()[0].as_string() == final_value
 
+    def test_dict_inference_ambiguous_value_with_unpack(self) -> None:
+        """A value with several possible results does not make the whole dict fail.
+
+        The key is still inferred, and the value is kept as written so a
+        lookup gives every possible result.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/1649
+        """
+        assign, lookup = extract_node("""
+        import random
+
+        fruit = "apple" if random.random() else "banana"
+        basket = {"cherry": 1}
+        snack = {**basket, "fav" + "orite": fruit} #@
+        snack["favorite"] #@
+        """)
+        inferred = assign.targets[0].inferred()[0]
+        assert isinstance(inferred, nodes.Dict)
+        assert [key.as_string() for key, _ in inferred.items] == [
+            "'cherry'",
+            "'favorite'",
+        ]
+        assert isinstance(inferred.items[1][1], nodes.Name)
+        assert {value.value for value in lookup.inferred()} == {"apple", "banana"}
+
+    def test_dict_inference_uninferable_item_with_unpack(self) -> None:
+        """An uninferable value does not make the whole dict fail.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/1649
+        """
+        code = """
+        class B:
+            ...
+
+        b = {}
+        d = {**b, B(): unknown} #@
+        """
+        node = extract_node(code)
+        inferred = node.targets[0].inferred()[0]
+        assert isinstance(inferred, nodes.Dict)
+        [(key, value)] = inferred.items
+        assert isinstance(key, Instance)
+        assert isinstance(value, nodes.Name)
+
+    def test_dict_inference_uninferable_key_with_unpack(self) -> None:
+        """An uninferable key next to a DictUnpack stays uninferable.
+
+        The unknown key may replace any item from the unpacked
+        mapping, so lookups must not return an earlier item as if
+        it were the only answer.
+        """
+        node = extract_node("""
+        DEFAULTS = {"callback": 0}
+        def configure(key, value):
+            options = {**DEFAULTS, key: value}
+            options["callback"]  #@
+        """)
+        assert node.inferred() == [Uninferable]
+
     def test_dict_invalid_args(self) -> None:
         invalid_values = ["dict(*1)", "dict(**lala)", "dict(**[])"]
         for invalid in invalid_values:
@@ -2794,6 +2886,82 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         context = next(context_node.infer())
         assert isinstance(context, nodes.FunctionDef)
         assert isinstance(value, nodes.Const)
+
+    def test_inferring_async_with_uses_aenter(self) -> None:
+        """``async with`` binds what ``__aenter__`` returns, not ``__enter__``.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/1256
+        """
+        code = """
+        import contextlib
+
+        class Both:
+            def __enter__(self):
+                return 1
+            async def __aenter__(self):
+                return "async"
+            async def __aexit__(self, *args):
+                pass
+
+        async def main():
+            async with contextlib.AsyncExitStack() as stack:
+                stack #@
+                stack.enter_async_context #@
+            async with Both() as both:
+                both #@
+            with Both() as sync_both:
+                sync_both #@
+        """
+        stack, enter_async_context, both, sync_both = extract_node(code)
+        inferred = next(stack.infer())
+        assert isinstance(inferred, Instance)
+        assert inferred.qname() == "contextlib.AsyncExitStack"
+        method = next(enter_async_context.infer())
+        assert isinstance(method, BoundMethod)
+        assert method.name == "enter_async_context"
+        assert next(both.infer()).value == "async"
+        assert next(sync_both.infer()).value == 1
+
+    def test_inferring_async_with_without_aenter(self) -> None:
+        node = extract_node("""
+        class SyncOnly:
+            def __enter__(self):
+                return self
+
+        async def main():
+            async with SyncOnly() as value:
+                value #@
+        """)
+        assert next(node.infer()) is util.Uninferable
+
+    def test_inferring_async_with_decorated_context_managers(self) -> None:
+        """``async with`` needs ``asynccontextmanager``, ``with`` needs ``contextmanager``.
+
+        Regression test for https://github.com/pylint-dev/astroid/issues/1256
+        """
+        code = """
+        import contextlib
+
+        @contextlib.asynccontextmanager
+        async def async_fruit():
+            yield "apple"
+
+        @contextlib.contextmanager
+        def sync_fruit():
+            yield "banana"
+
+        async def main():
+            async with async_fruit() as fruit:
+                fruit #@
+            async with sync_fruit() as fruit:
+                fruit #@
+            with async_fruit() as fruit:
+                fruit #@
+        """
+        async_in_async, sync_in_async, async_in_sync = extract_node(code)
+        assert next(async_in_async.infer()).value == "apple"
+        assert next(sync_in_async.infer()) is util.Uninferable
+        assert next(async_in_sync.infer()) is util.Uninferable
 
     def test_unary_op_leaks_stop_iteration(self) -> None:
         node = extract_node("+[] #@")

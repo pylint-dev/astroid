@@ -1,0 +1,6 @@
+A package that imports one of its own modules, like ``from fruit import apple``
+in ``fruit/__init__.py``, is no longer built again and again when it is reached
+through a symbolic link. It ended in a ``RecursionError``, a lot of "Astroid was
+unable to transform" warnings and a run that could last for hours.
+
+Refs #2127

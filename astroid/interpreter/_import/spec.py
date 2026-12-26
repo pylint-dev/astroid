@@ -133,7 +133,7 @@ class ImportlibFinder(Finder):
         submodule_path: tuple[str, ...] | None,
     ) -> ModuleSpec | None:
         # pylint: disable-next=import-outside-toplevel
-        from astroid.modutils import cached_os_path_isfile
+        from astroid.modutils import cached_os_path_isfile, name_in_directory
 
         # Although we should be able to use `find_spec` this doesn't work on PyPy for builtins.
         # Therefore, we use the `builtin_module_nams` heuristic for these.
@@ -155,7 +155,9 @@ class ImportlibFinder(Finder):
             for suffix in suffixes:
                 package_file_name = "__init__" + suffix
                 file_path = os.path.join(package_directory, package_file_name)
-                if cached_os_path_isfile(file_path):
+                if cached_os_path_isfile(file_path) and name_in_directory(
+                    entry, modname
+                ):
                     return ModuleSpec(
                         name=modname,
                         location=package_directory,
@@ -164,7 +166,9 @@ class ImportlibFinder(Finder):
             for suffix, type_ in ImportlibFinder._SUFFIXES:
                 file_name = modname + suffix
                 file_path = os.path.join(entry, file_name)
-                if cached_os_path_isfile(file_path):
+                if cached_os_path_isfile(file_path) and name_in_directory(
+                    entry, file_name
+                ):
                     return ModuleSpec(name=modname, location=file_path, type=type_)
 
         # If the module name matches a stdlib module name, check whether this is a frozen
@@ -200,9 +204,6 @@ class ImportlibFinder(Finder):
         if spec.location is None:
             # Builtin.
             return None
-        # pylint: disable-next=import-outside-toplevel
-        from astroid.modutils import EXT_LIB_DIRS
-
         if _is_setuptools_namespace(Path(spec.location)):
             # extend_path is called, search sys.path for module/packages
             # of this name see pkgutil.extend_path documentation
@@ -211,24 +212,6 @@ class ImportlibFinder(Finder):
                 for p in sys.path
                 if os.path.isdir(os.path.join(p, *processed))
             ]
-        elif spec.name == "distutils" and not any(
-            spec.location.lower().startswith(ext_lib_dir.lower())
-            for ext_lib_dir in EXT_LIB_DIRS
-        ):
-            # virtualenv below 20.0 patches distutils in an unexpected way
-            # so we just find the location of distutils that will be
-            # imported to avoid spurious import-error messages
-            # https://github.com/pylint-dev/pylint/issues/5645
-            # A regression test to create this scenario exists in release-tests.yml
-            # and can be triggered manually from GitHub Actions
-            distutils_spec = importlib.util.find_spec("distutils")
-            if distutils_spec and distutils_spec.origin:
-                origin_path = Path(
-                    distutils_spec.origin
-                )  # e.g. .../distutils/__init__.py
-                path = [str(origin_path.parent)]  # e.g. .../distutils
-            else:
-                path = [spec.location]
         else:
             path = [spec.location]
         return path

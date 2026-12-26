@@ -13,7 +13,10 @@ the maintenance branch. If so, release a last patch release first. See
 - Install the release dependencies: `pip3 install --group dev` (pip 25.1 or newer)
 - Bump the version and release by using `tbump X.Y.0 --no-push --no-tag`. (For example:
   `tbump 2.4.0 --no-push --no-tag`)
-- Check the commit created with `git show` amend the commit if required.
+- Check the commit created with `git show` amend the commit if required. It also
+  upgrades the pylint that the primer uses, in `.github/primer_pylint_sha.txt`, to the
+  last commit of pylint's `main`. A patch release leaves it as it is. To upgrade it at
+  another time, run `python3 script/bump_primer_pylint.py` and open a pull request.
 - Move the `main` branch up to a dev version with `tbump`:
 
 ```bash

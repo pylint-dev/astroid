@@ -4,7 +4,7 @@
 
 
 import astroid
-from astroid import bases
+from astroid import bases, nodes
 from astroid.const import PY313
 from astroid.util import Uninferable
 
@@ -73,3 +73,16 @@ def test_inference_parents_subscript_not_path() -> None:
     inferred = name_node.inferred()
     assert len(inferred) == 1
     assert inferred[0] is Uninferable
+
+
+def test_inference_parents_subscript_user_tuple() -> None:
+    """A tuple named parents need not come from pathlib on Python 3.13."""
+    subscript = astroid.extract_node("""
+    class Child:
+        parents = ("Alice", "Bob")
+
+    Child().parents[0]
+    """)
+    (parent,) = subscript.inferred()
+    assert isinstance(parent, nodes.Const)
+    assert parent.value == "Alice"
