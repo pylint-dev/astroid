@@ -1,0 +1,3 @@
+Stop inferring a ``str.decode()`` method that does not exist in Python 3.
+
+Refs #246
