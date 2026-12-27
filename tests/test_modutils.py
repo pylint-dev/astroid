@@ -885,3 +885,24 @@ def test_no_import_done_for_missing_submodule_of_std_lib_named_package() -> None
                 assert "xmlrpc" not in sys.modules
         finally:
             sys.path.pop(0)
+
+
+def test_no_import_done_for_attribute_of_std_lib_named_submodule() -> None:
+    """A name looked up in a submodule must not import that submodule."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        os.mkdir(os.path.join(tmpdir, "xmlrpc"))
+        for name, content in (
+            ("__init__.py", ""),
+            ("shadow.py", "raise AssertionError('xmlrpc.shadow was imported')\n"),
+        ):
+            with open(os.path.join(tmpdir, "xmlrpc", name), "w", encoding="utf-8") as f:
+                f.write(content)
+        sys.path.insert(0, tmpdir)
+        try:
+            with unittest.mock.patch.dict(sys.modules):
+                sys.modules.pop("xmlrpc", None)
+                with pytest.raises(ImportError):
+                    spec.find_spec(["xmlrpc", "shadow", "Attribute"])
+                assert "xmlrpc.shadow" not in sys.modules
+        finally:
+            sys.path.pop(0)
