@@ -1248,6 +1248,40 @@ def test_dataclass_inits_of_non_dataclasses() -> None:
     assert [a.value for a in third_init.args.defaults] == [3]
 
 
+@pytest.mark.parametrize(
+    ("signature", "names", "defaults"),
+    [
+        ("self, a, /", ["self", "a", "c"], [3]),
+        ("self, a, b=2, /", ["self", "a", "b", "c"], [2, 3]),
+        ("self, a, b=2, /, d=4", ["self", "a", "b", "d", "c"], [2, 4, 3]),
+        ("self, a, /, b, d=4, e=5", ["self", "a", "b", "d", "e", "c"], [4, 5, 3]),
+    ],
+)
+def test_dataclass_inherits_positional_only_defaults(
+    signature: str, names: list[str], defaults: list[int]
+) -> None:
+    """The defaults of a base class's positional-only arguments go to the right
+    arguments of the generated __init__.
+    """
+    init = astroid.extract_node(f"""
+    from dataclasses import dataclass
+
+    @dataclass
+    class Base:
+        def __init__({signature}):
+            pass
+
+    @dataclass
+    class Child(Base):
+        c: int = 3
+
+    Child.__init__  #@
+    """)
+    inferred: bases.UnboundMethod = next(init.infer())
+    assert [a.name for a in inferred.args.args] == names
+    assert [a.value for a in inferred.args.defaults] == defaults
+
+
 def test_dataclass_with_properties() -> None:
     """Tests for __init__ creation for dataclasses that use properties."""
     first, second, third = astroid.extract_node("""
