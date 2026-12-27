@@ -266,9 +266,11 @@ def _multiply_seq_by_int(
         node.elts = [util.Uninferable]
         return node
     filtered_elts = (
-        elt
-        if isinstance(elt, nodes.Unknown)
-        else util.safe_infer(elt, context) or util.Uninferable
+        (
+            elt
+            if isinstance(elt, nodes.Unknown)
+            else util.safe_infer(elt, context) or util.Uninferable
+        )
         for elt in self.elts
         if not isinstance(elt, util.UninferableBase)
     )
