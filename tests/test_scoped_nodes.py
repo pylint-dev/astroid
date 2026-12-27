@@ -508,6 +508,24 @@ class FunctionNodeTest(ModuleLoader, unittest.TestCase):
             astroid["lmbd"].parent.value.getattr("__code__")[0], nodes.Unknown
         )
 
+    def test_lambda_igetattr(self) -> None:
+        name, defaults = builder.extract_node("""
+        apple = lambda banana=3: banana
+        apple.__name__ #@
+        apple.__defaults__ #@
+        """)
+        inferred = next(name.infer())
+        self.assertIsInstance(inferred, nodes.Const)
+        self.assertEqual(inferred.value, "<lambda>")
+        inferred = next(defaults.infer())
+        self.assertIsInstance(inferred, nodes.Tuple)
+        self.assertEqual([elt.value for elt in inferred.elts], [3])
+
+    def test_lambda_igetattr_missing_attribute(self) -> None:
+        lambda_node = builder.extract_node("lambda: 1")
+        with self.assertRaises(InferenceError):
+            lambda_node.igetattr("banana")
+
     def test_is_method(self) -> None:
         data = """
             class A:

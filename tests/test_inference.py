@@ -4958,11 +4958,22 @@ class GetattrTest(unittest.TestCase):
         self.assertEqual(fifth.bound.name, "X")
 
     def test_lambda(self) -> None:
-        node = extract_node("""
-        getattr(lambda x: x, 'f') #@
+        name, default = extract_node("""
+        getattr(lambda apple: apple, '__name__') #@
+        getattr(lambda apple: apple, 'banana', 3) #@
         """)
-        inferred = next(node.infer())
-        self.assertEqual(inferred, util.Uninferable)
+        inferred = next(name.infer())
+        self.assertIsInstance(inferred, nodes.Const)
+        self.assertEqual(inferred.value, "<lambda>")
+        inferred = next(default.infer())
+        self.assertIsInstance(inferred, nodes.Const)
+        self.assertEqual(inferred.value, 3)
+
+    def test_lambda_attribute_missing(self) -> None:
+        node = extract_node("""
+        getattr(lambda apple: apple, 'banana') #@
+        """)
+        self.assertRaises(InferenceError, next, node.infer())
 
 
 class HasattrTest(unittest.TestCase):
