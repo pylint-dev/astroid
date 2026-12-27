@@ -13,6 +13,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import xml
 from collections.abc import Iterator
 from pathlib import Path
@@ -536,6 +537,114 @@ class IsStdLibPathTest(unittest.TestCase):
                 ext_lib_dir, "colorsys" + importlib.machinery.EXTENSION_SUFFIXES[0]
             )
             assert not modutils.is_stdlib_path(planted)
+
+    def _symlink(self, target: Path, link: Path) -> None:
+        try:
+            link.symlink_to(target, target_is_directory=target.is_dir())
+        except (NotImplementedError, OSError):
+            self.skipTest("symlinks are not supported on this platform")
+
+    def test_stdlib_dir_is_symlink(self) -> None:
+        # The standard library directory can itself be a symlink, and a file
+        # below it can resolve to a different tree. The unresolved path is
+        # still inside the standard library.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real_stdlib = root / "real-stdlib"
+            real_file = root / "real-file"
+            (real_stdlib / "lib-dynload").mkdir(parents=True)
+            (real_file / "lib-dynload").mkdir(parents=True)
+            target = real_file / "lib-dynload" / "mathfake.so"
+            target.write_bytes(b"")
+            stdlib_link = root / "stdlib"
+            self._symlink(real_stdlib, stdlib_link)
+            planted = stdlib_link / "lib-dynload" / "mathfake.so"
+            self._symlink(target, planted)
+            with unittest.mock.patch.object(
+                modutils, "STD_LIB_DIRS", {str(stdlib_link)}
+            ):
+                with unittest.mock.patch.object(modutils, "EXT_LIB_DIRS", set()):
+                    assert modutils.is_stdlib_path(str(planted))
+
+    def test_ext_lib_dir_below_stdlib_symlink(self) -> None:
+        # site-packages below a symlinked standard library directory is still
+        # an external location.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real_stdlib = root / "real-stdlib"
+            (real_stdlib / "site-packages").mkdir(parents=True)
+            stdlib_link = root / "stdlib"
+            self._symlink(real_stdlib, stdlib_link)
+            planted = stdlib_link / "site-packages" / "colorsys.so"
+            planted.write_bytes(b"")
+            with unittest.mock.patch.object(
+                modutils, "STD_LIB_DIRS", {str(stdlib_link)}
+            ):
+                with unittest.mock.patch.object(
+                    modutils,
+                    "EXT_LIB_DIRS",
+                    {str(stdlib_link / "site-packages")},
+                ):
+                    assert not modutils.is_stdlib_path(str(planted))
+
+    def _check(self, std: Path, ext: list[Path], path: Path) -> bool:
+        with (
+            unittest.mock.patch.object(modutils, "STD_LIB_DIRS", {str(std)}),
+            unittest.mock.patch.object(modutils, "EXT_LIB_DIRS", {str(e) for e in ext}),
+        ):
+            return modutils.is_stdlib_path(str(path))
+
+    def test_stdlib_dir_alias_file_given_by_real_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real = root / "Cellar" / "lib" / "python3.13"
+            (real / "lib-dynload").mkdir(parents=True)
+            alias = root / "opt"
+            self._symlink(root / "Cellar", alias)
+            target = real / "lib-dynload" / "math.so"
+            target.write_bytes(b"")
+            assert self._check(alias / "lib" / "python3.13", [], target)
+
+    def test_site_packages_entry_symlinked_out_of_stdlib(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            std = root / "lib" / "python3.13"
+            (std / "site-packages").mkdir(parents=True)
+            proj = root / "proj"
+            proj.mkdir()
+            (proj / "colorsys.so").write_bytes(b"")
+            link = std / "site-packages" / "colorsys.so"
+            self._symlink(proj / "colorsys.so", link)
+            assert not self._check(std, [std / "site-packages"], link)
+
+    def test_site_packages_entry_symlinked_out_of_symlinked_stdlib(self) -> None:
+        # The stdlib directory is a symlink and its site-packages entry is
+        # itself a symlink out of the tree: resolving only the parent still
+        # shows that the entry belongs to the external directory.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real_stdlib = root / "real-stdlib"
+            (real_stdlib / "site-packages").mkdir(parents=True)
+            proj = root / "proj"
+            proj.mkdir()
+            (proj / "colorsys.so").write_bytes(b"")
+            stdlib_alias = root / "stdlib"
+            self._symlink(real_stdlib, stdlib_alias)
+            link = stdlib_alias / "site-packages" / "colorsys.so"
+            self._symlink(proj / "colorsys.so", link)
+            assert not self._check(stdlib_alias, [real_stdlib / "site-packages"], link)
+
+    def test_stdlib_entry_symlinked_into_site_packages(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            std = root / "lib" / "python3.13"
+            std.mkdir(parents=True)
+            sp = root / "local" / "site-packages"
+            sp.mkdir(parents=True)
+            (sp / "colorsys.so").write_bytes(b"")
+            link = std / "colorsys.so"
+            self._symlink(sp / "colorsys.so", link)
+            assert not self._check(std, [sp], link)
 
 
 class ModuleInPathTest(resources.SysPathSetup, unittest.TestCase):
