@@ -14,9 +14,11 @@ from astroid.brain.helpers import is_class_var
 from astroid.manager import AstroidManager
 from astroid.util import safe_infer
 
+ATTRS_FACTORY_QNAME = "attr._make.Factory"
 ATTRIB_NAMES = frozenset(
     (
         "attr.Factory",
+        "attrs.Factory",
         "attr.ib",
         "attrib",
         "attr.attrib",
@@ -62,6 +64,19 @@ def is_decorated_with_attrs(node, decorator_names=ATTRS_NAMES) -> bool:
     return False
 
 
+def _is_attrs_factory(node: nodes.NodeNG) -> bool:
+    """Return whether the node is the ``Factory`` class of attrs.
+
+    It is inferred, and not matched by name, so that ``Factory`` imported
+    under another name is recognized, and so that a class of the user that
+    is also called ``Factory`` is not.
+    """
+    inferred = safe_infer(node)
+    return (
+        isinstance(inferred, nodes.ClassDef) and inferred.qname() == ATTRS_FACTORY_QNAME
+    )
+
+
 def attr_attributes_transform(node: nodes.ClassDef) -> None:
     """Given that the ClassNode has an attr decorator,
     rewrite class attributes as instance attributes
@@ -75,7 +90,8 @@ def attr_attributes_transform(node: nodes.ClassDef) -> None:
         if not isinstance(cdef_body_node, (nodes.Assign, nodes.AnnAssign)):
             continue
         if isinstance(cdef_body_node.value, nodes.Call):
-            if cdef_body_node.value.func.as_string() not in ATTRIB_NAMES:
+            func = cdef_body_node.value.func
+            if func.as_string() not in ATTRIB_NAMES and not _is_attrs_factory(func):
                 continue
         elif not use_bare_annotations:
             continue
