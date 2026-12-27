@@ -822,6 +822,15 @@ class ExceptionModelTest(unittest.TestCase):
         with pytest.raises(InferenceError):
             next(ast_nodes[2].infer())
 
+    @staticmethod
+    def test_traceback_from_the_model() -> None:
+        """The model gives a traceback, whatever other modules assigned to it."""
+        error = next(builder.extract_node("ValueError()").infer())
+        assert isinstance(error, astroid.Instance)
+        traceback = error.special_attributes.lookup("__traceback__")
+        assert isinstance(traceback, astroid.Instance)
+        assert traceback.name == "traceback"
+
     def test_syntax_error(self) -> None:
         ast_node = builder.extract_node("""
         try:
