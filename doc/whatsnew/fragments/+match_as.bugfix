@@ -1,0 +1,4 @@
+Preserve nested patterns in ``as_string()`` so that, for example,
+``case [int() as x]:`` no longer becomes the less restrictive ``case [x]:``.
+Keep required parentheses around ``as`` patterns inside alternatives and other
+``as`` patterns.
