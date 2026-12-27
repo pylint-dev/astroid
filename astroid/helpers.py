@@ -70,6 +70,8 @@ def _object_type(
             # PEP 695 generic type parameters have no concrete type at
             # static-analysis time, so the type cannot be determined.
             yield util.Uninferable
+        elif isinstance(inferred, util.TypedUninferable):
+            yield inferred.inferred_type
         elif isinstance(inferred, util.UninferableBase):
             yield inferred
         elif isinstance(inferred, (bases.Proxy, nodes.Slice, objects.Super)):
@@ -90,6 +92,8 @@ def object_type(
     sorts of objects, as long as they support inference.
     """
 
+    if isinstance(node, util.UninferableBase):
+        return node.inferred_type if isinstance(node, util.TypedUninferable) else node
     try:
         types = set(_object_type(node, context))
     except InferenceError:

@@ -4,6 +4,7 @@
 
 import builtins
 import unittest
+from unittest.mock import patch
 
 import pytest
 
@@ -32,6 +33,19 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(cls.name, other.name)
         self.assertEqual(cls.parent, other.parent)
         self.assertEqual(cls.qname(), other.qname())
+
+    def test_typed_uninferable(self) -> None:
+        int_type = self._extract("int")
+        value = util.TypedUninferable(int_type)
+        assert isinstance(value, util.UninferableBase)
+        assert not value
+        assert value.unknown_attribute is value
+        assert util.safe_infer(value) is value
+        assert helpers.object_type(value) is int_type
+        assert helpers.object_type(util.Uninferable) is util.Uninferable
+        node = builder.extract_node("x")
+        with patch.object(node, "infer", return_value=iter([value])):
+            assert helpers.object_type(node) is int_type
 
     def test_object_type(self) -> None:
         pairs = [
