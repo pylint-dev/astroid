@@ -1,0 +1,4 @@
+Infer a namespace package's ``__path__`` as an ``_NamespacePath`` instance.
+This avoids a false ``no-member`` warning for ``package.__path__._path``.
+
+Closes `pylint-dev/pylint#3663 <https://github.com/pylint-dev/pylint/issues/3663>`_

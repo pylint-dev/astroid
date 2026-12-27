@@ -4,12 +4,14 @@
 
 import unittest
 import xml
+from unittest.mock import patch
 
 import pytest
 
 import astroid
 from astroid import bases, builder, nodes, objects, util
 from astroid.exceptions import AttributeInferenceError, InferenceError
+from astroid.manager import AstroidManager
 
 try:
     import six  # type: ignore[import]  # pylint: disable=unused-import
@@ -351,6 +353,26 @@ class ModuleModelTest(unittest.TestCase):
         """)
         with self.assertRaises(InferenceError):
             next(ast_node.infer())
+
+    def test_namespace_package_path(self) -> None:
+        package = builder.build_namespace_package_module("pkg", ["one/pkg", "two/pkg"])
+        path = next(package.igetattr("__path__"))
+        self.assertEqual(path.pytype().split(".")[-1], "_NamespacePath")
+        self.assertEqual(path.getitem(nodes.Const(0)).value, "one/pkg")
+        self.assertEqual([item.value for item in path.itered()], package.path)
+        locations = next(path.igetattr("_path"))
+        self.assertIsInstance(locations, nodes.List)
+        self.assertEqual([item.value for item in locations.elts], package.path)
+        with self.assertRaises(AttributeInferenceError):
+            path.getattr("sort")
+
+    def test_namespace_package_path_without_importlib_source(self) -> None:
+        package = builder.build_namespace_package_module("pkg", ["one/pkg"])
+        with patch.object(
+            AstroidManager, "ast_from_class", side_effect=AttributeInferenceError
+        ):
+            path = next(package.igetattr("__path__"))
+        self.assertEqual(path.elts[0].value, "one/pkg")
 
     def test_module_model(self) -> None:
         ast_nodes = builder.extract_node("""

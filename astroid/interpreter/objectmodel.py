@@ -28,12 +28,18 @@ import os
 import types
 from collections.abc import Iterator
 from functools import lru_cache
+from importlib._bootstrap_external import _NamespacePath  # type: ignore[attr-defined]
 from typing import TYPE_CHECKING, Any, Literal
 
 import astroid
 from astroid import bases, nodes, util
 from astroid.context import InferenceContext, copy_context
-from astroid.exceptions import AttributeInferenceError, InferenceError, NoDefault
+from astroid.exceptions import (
+    AstroidBuildingError,
+    AttributeInferenceError,
+    InferenceError,
+    NoDefault,
+)
 from astroid.manager import AstroidManager
 from astroid.nodes import node_classes
 from astroid.typing import InferenceResult, SuccessfulInferenceResult
@@ -228,6 +234,16 @@ class ModuleModel(ObjectModel):
 
         container = node_classes.List(parent=self._instance)
         container.postinit(path_objs)
+
+        if self._instance.file is None:
+            try:
+                cls = AstroidManager().ast_from_class(
+                    _NamespacePath, "importlib._bootstrap_external"
+                )
+            except (AstroidBuildingError, AttributeInferenceError):
+                # Keep the search locations when importlib source is unavailable.
+                return container
+            return astroid.objects.NamespacePath(cls, container)
 
         return container
 
