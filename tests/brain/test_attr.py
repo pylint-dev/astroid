@@ -93,8 +93,9 @@ class AttrsTest(unittest.TestCase):
         """
         module = astroid.parse("""
         import attrs
-        from attrs import field, mutable, frozen, define
+        from attrs import Factory, field, mutable, frozen, define
         from attrs import mutable as my_mutable
+        from attrs import Factory as MyFactory
 
         @attrs.define
         class Foo:
@@ -150,11 +151,57 @@ class AttrsTest(unittest.TestCase):
         @frozen
         class Legs:
             d = attrs.field(default=attrs.Factory(dict))
+
+        @attrs.define
+        class Ham:
+            d: dict = attrs.Factory(dict)
+
+        m = Ham()
+        m.d['answer'] = 42
+
+        @define
+        class Jam:
+            d: dict = Factory(dict)
+
+        n = Jam()
+        n.d['answer'] = 42
+
+        @define
+        class Yam:
+            d: dict = MyFactory(dict)
+
+        o = Yam()
+        o.d['answer'] = 42
         """)
 
-        for name in ("f", "g", "h", "i", "j", "k", "l"):
+        for name in ("f", "g", "h", "i", "j", "k", "l", "m", "n", "o"):
             should_be_unknown = next(module.getattr(name)[0].infer()).getattr("d")[0]
             self.assertIsInstance(should_be_unknown, nodes.Unknown, name)
+
+    def test_attrs_other_factory_is_not_a_default(self) -> None:
+        """A call is not an attrs default because of its name.
+
+        ``Factory`` is a class of the user here, and ``make_basket`` is a
+        function: the attributes keep the value that they are given.
+        """
+        module = astroid.parse("""
+        import attrs
+
+        class Factory:
+            pass
+
+        def make_basket():
+            return []
+
+        @attrs.define
+        class Fruit:
+            apple: Factory = Factory()
+            banana: list = make_basket()
+        """)
+        fruit = module["Fruit"]
+        for name in ("apple", "banana"):
+            self.assertNotIsInstance(fruit.getattr(name)[0], nodes.Unknown, name)
+            self.assertNotIn(name, fruit.instance_attrs)
 
     def test_special_attributes(self) -> None:
         """Make sure special attrs attributes exist"""
