@@ -13,6 +13,7 @@ import unittest
 import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -82,13 +83,6 @@ def _load_namespace_package_pth(pth: str) -> None:
             mod_path = module.__dict__.setdefault("__path__", [])
             if package_path not in mod_path:
                 mod_path.append(package_path)
-
-
-def _write(directory: str, name: str, content: str = "") -> str:
-    path = os.path.join(directory, name)
-    with open(path, "w", encoding="utf-8") as stream:
-        stream.write(content)
-    return path
 
 
 class AstroidManagerTest(resources.SysPathSetup, unittest.TestCase):
@@ -630,8 +624,9 @@ class PreferStubsCacheTest(unittest.TestCase):
             resources.augmented_sys_path([tmpdir]),
         ):
             modname = "module_with_stub"
-            path = _write(tmpdir, f"{modname}.py")
-            _write(tmpdir, f"{modname}.pyi")
+            path = os.path.join(tmpdir, f"{modname}.py")
+            Path(path).touch()
+            Path(tmpdir, f"{modname}.pyi").touch()
             self.assertFalse(self.manager.ast_from_file(path).is_stub)
             self.manager.prefer_stubs = True
             self.assertTrue(self.manager.ast_from_file(path).is_stub)
@@ -644,9 +639,10 @@ class PreferStubsCacheTest(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmpdir,
             resources.augmented_sys_path([tmpdir]),
         ):
-            _write(tmpdir, "found_elsewhere.py")
-            path = _write(tmpdir, "renamed.py")
-            _write(tmpdir, "renamed.pyi")
+            Path(tmpdir, "found_elsewhere.py").touch()
+            path = os.path.join(tmpdir, "renamed.py")
+            Path(path).touch()
+            Path(tmpdir, "renamed.pyi").touch()
             modules = [
                 self.manager.ast_from_file(path, modname)
                 for modname in ("not_found", "found_elsewhere", "sys")
@@ -660,8 +656,9 @@ class PreferStubsCacheTest(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmpdir,
             resources.augmented_sys_path([tmpdir]),
         ):
-            _write(tmpdir, "without_stub.py")
-            removed = _write(tmpdir, "removed.py")
+            Path(tmpdir, "without_stub.py").touch()
+            removed = os.path.join(tmpdir, "removed.py")
+            Path(removed).touch()
             modules = [
                 self.manager.ast_from_module_name("without_stub"),
                 self.manager.ast_from_module_name("removed"),
@@ -680,8 +677,9 @@ class PreferStubsCacheTest(unittest.TestCase):
             resources.augmented_sys_path([tmpdir]),
         ):
             modname = "string_with_stub"
-            path = _write(tmpdir, f"{modname}.py")
-            _write(tmpdir, f"{modname}.pyi")
+            path = os.path.join(tmpdir, f"{modname}.py")
+            Path(path).touch()
+            Path(tmpdir, f"{modname}.pyi").touch()
             module = self.manager.ast_from_string("value = 1", modname, path)
             self.manager.prefer_stubs = True
             self.assertIs(self.manager.ast_from_module_name(modname), module)
@@ -692,8 +690,8 @@ class PreferStubsCacheTest(unittest.TestCase):
             resources.augmented_sys_path([tmpdir]),
         ):
             modname = "extension_with_stub"
-            _write(tmpdir, modname + importlib.machinery.EXTENSION_SUFFIXES[0])
-            _write(tmpdir, f"{modname}.pyi", "value: int\n")
+            Path(tmpdir, modname + importlib.machinery.EXTENSION_SUFFIXES[0]).touch()
+            Path(tmpdir, f"{modname}.pyi").write_text("value: int\n", encoding="utf-8")
             self.assertNotIn("value", self.manager.ast_from_module_name(modname))
             self.manager.prefer_stubs = True
             self.assertIn("value", self.manager.ast_from_module_name(modname))
@@ -706,8 +704,8 @@ class PreferStubsCacheTest(unittest.TestCase):
             resources.augmented_sys_path([tmpdir]),
         ):
             modname = "extension_with_stub"
-            _write(tmpdir, modname + importlib.machinery.EXTENSION_SUFFIXES[0])
-            _write(tmpdir, f"{modname}.pyi", "value: int\n")
+            Path(tmpdir, modname + importlib.machinery.EXTENSION_SUFFIXES[0]).touch()
+            Path(tmpdir, f"{modname}.pyi").write_text("value: int\n", encoding="utf-8")
             self.manager.ast_from_module_name(modname)
             for prefer_stubs in (True, False, True):
                 self.manager.prefer_stubs = prefer_stubs
@@ -719,12 +717,14 @@ class PreferStubsCacheTest(unittest.TestCase):
             resources.augmented_sys_path([tmpdir]),
         ):
             suffix = importlib.machinery.EXTENSION_SUFFIXES[0]
-            _write(tmpdir, f"extension_without_stub{suffix}")
-            _write(tmpdir, f"loaded_later{suffix}")
-            _write(tmpdir, "loaded_later.pyi")
+            Path(tmpdir, f"extension_without_stub{suffix}").touch()
+            Path(tmpdir, f"loaded_later{suffix}").touch()
+            Path(tmpdir, "loaded_later.pyi").touch()
             loaded = types.ModuleType("loaded_extension")
-            loaded.__file__ = _write(tmpdir, f"loaded_extension{suffix}")
-            _write(tmpdir, "loaded_extension.pyi")
+            extension = os.path.join(tmpdir, f"loaded_extension{suffix}")
+            Path(extension).touch()
+            loaded.__file__ = extension
+            Path(tmpdir, "loaded_extension.pyi").touch()
             self.manager.extension_package_whitelist.add("loaded_extension")
             with mock.patch.object(
                 manager, "load_module_from_name", return_value=loaded
@@ -745,11 +745,13 @@ class PreferStubsCacheTest(unittest.TestCase):
             resources.augmented_sys_path([tmpdir]),
         ):
             suffix = importlib.machinery.EXTENSION_SUFFIXES[0]
-            _write(tmpdir, f"from_string{suffix}")
-            _write(tmpdir, f"from_file{suffix}")
-            _write(tmpdir, "from_file.pyi")
-            stub = _write(tmpdir, "from_string.pyi")
-            path = _write(tmpdir, "other_file.py")
+            Path(tmpdir, f"from_string{suffix}").touch()
+            Path(tmpdir, f"from_file{suffix}").touch()
+            Path(tmpdir, "from_file.pyi").touch()
+            stub = os.path.join(tmpdir, "from_string.pyi")
+            Path(stub).touch()
+            path = os.path.join(tmpdir, "other_file.py")
+            Path(path).touch()
             modules = [
                 self.manager.ast_from_string("value = 1", "from_string", stub),
                 self.manager.ast_from_file(path, "from_file"),
@@ -766,8 +768,12 @@ class PreferStubsCacheTest(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmpdir,
             resources.augmented_sys_path([tmpdir]),
         ):
-            _write(tmpdir, "inferred_dependency.py", "value = 1\n")
-            _write(tmpdir, "inferred_dependency.pyi", 'value = "stub"\n')
+            Path(tmpdir, "inferred_dependency.py").write_text(
+                "value = 1\n", encoding="utf-8"
+            )
+            Path(tmpdir, "inferred_dependency.pyi").write_text(
+                'value = "stub"\n', encoding="utf-8"
+            )
             node = astroid.extract_node("""
             import inferred_dependency
             inferred_dependency.value + inferred_dependency.value
@@ -781,8 +787,12 @@ class PreferStubsCacheTest(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmpdir,
             resources.augmented_sys_path([tmpdir]),
         ):
-            _write(tmpdir, "tip_dependency.py", 'field = "from_source"\n')
-            _write(tmpdir, "tip_dependency.pyi", 'field = "from_stub"\n')
+            Path(tmpdir, "tip_dependency.py").write_text(
+                'field = "from_source"\n', encoding="utf-8"
+            )
+            Path(tmpdir, "tip_dependency.pyi").write_text(
+                'field = "from_stub"\n', encoding="utf-8"
+            )
             node = astroid.extract_node("""
             import collections
             import tip_dependency
@@ -797,8 +807,12 @@ class PreferStubsCacheTest(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmpdir,
             resources.augmented_sys_path([tmpdir]),
         ):
-            _write(tmpdir, "metaclass_module.py", "class Meta(type):\n    color = 1\n")
-            _write(tmpdir, "metaclass_module.pyi", "class Meta(type):\n    color = 2\n")
+            Path(tmpdir, "metaclass_module.py").write_text(
+                "class Meta(type):\n    color = 1\n", encoding="utf-8"
+            )
+            Path(tmpdir, "metaclass_module.pyi").write_text(
+                "class Meta(type):\n    color = 2\n", encoding="utf-8"
+            )
             dog = astroid.extract_node("""
             import metaclass_module
             class Dog(metaclass=metaclass_module.Meta): ...
@@ -815,8 +829,8 @@ class PreferStubsCacheTest(unittest.TestCase):
             resources.augmented_sys_path([tmpdir]),
         ):
             modname = "shared_with_stub"
-            _write(tmpdir, f"{modname}.py")
-            _write(tmpdir, f"{modname}.pyi")
+            Path(tmpdir, f"{modname}.py").touch()
+            Path(tmpdir, f"{modname}.pyi").touch()
             self.assertFalse(astroid.MANAGER.ast_from_module_name(modname).is_stub)
             self.manager.prefer_stubs = True
             self.assertTrue(astroid.MANAGER.ast_from_module_name(modname).is_stub)
