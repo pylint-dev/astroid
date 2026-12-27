@@ -128,11 +128,62 @@ class AstroidManager:
             return
 
         AstroidManager.brain["prefer_stubs"] = value
-        # Only the modules found by name can be found again with the new setting
-        for (modname, _), found in self._mod_file_cache.items():
-            if modname != "builtins" and not isinstance(found, AstroidImportError):
-                self.astroid_cache.pop(modname, None)
+        self._drop_modules_with_changed_source()
+        if self.astroid_cache is not AstroidManager.brain["astroid_cache"]:
+            AstroidManager()._drop_modules_with_changed_source()
         self._invalidate_inference_caches()
+
+    def _drop_modules_with_changed_source(self) -> None:
+        """Drop the cached modules that ``prefer_stubs`` builds from another file.
+
+        A module is kept when its name does not find that file. An extension
+        module that is not loaded is built from its stub or left empty.
+        """
+        # TODO: Modules that depend on a dropped one are kept, since we only
+        # know which file a module is built from.
+        for modname, module in list(self.astroid_cache.items()):
+            if self._has_changed_source(modname, module):
+                del self.astroid_cache[modname]
+        for (modname, _), found in self._mod_file_cache.items():
+            if (
+                isinstance(found, spec.ModuleSpec)
+                and found.type == spec.ModuleType.C_EXTENSION
+                and not self._can_load_extension(modname, found.location)
+                and self._holds_previous_extension_build(modname, found.location)
+            ):
+                del self.astroid_cache[modname]
+
+    def _has_changed_source(self, modname: str, module: nodes.Module) -> bool:
+        if module.file_bytes is not None or not is_python_source(module.file):
+            return False
+        source = self._source_file(module.file)
+        if source is None or source == module.file:
+            return False
+        try:
+            found = self.file_from_module_name(modname, None)
+        except AstroidImportError:
+            return False
+        return self._source_file(found.location) == source
+
+    def _holds_previous_extension_build(
+        self, modname: str, location: str | None
+    ) -> bool:
+        """Whether *modname* is cached as what the previous value built for it."""
+        module = self.astroid_cache.get(modname)
+        source = self._source_file(location)
+        if module is None or source is None:
+            return False
+        if self.prefer_stubs:
+            return module.file_bytes == b""
+        return module.file_bytes is None and module.file == source
+
+    def _source_file(self, filename: str | None) -> str | None:
+        if filename is None:
+            return None
+        try:
+            return get_source_file(filename, prefer_stubs=self.prefer_stubs)
+        except NoSourceFile:
+            return None
 
     @staticmethod
     def _invalidate_inference_caches() -> None:
@@ -141,6 +192,7 @@ class AstroidManager:
 
         clear_inference_tip_cache()
         _invalidate_cache()  # inference context cache
+        nodes.ClassDef._metaclass_lookup_attribute.cache_clear()
 
     def visit_transforms(self, node: nodes.NodeNG) -> InferenceResult:
         """Visit the transforms and apply them to the given *node*."""
@@ -492,7 +544,6 @@ class AstroidManager:
         )
         from astroid.interpreter.objectmodel import ObjectModel
         from astroid.nodes._base_nodes import LookupMixIn
-        from astroid.nodes.scoped_nodes import ClassDef
 
         self._invalidate_inference_caches()
 
@@ -510,7 +561,6 @@ class AstroidManager:
             cached_os_path_isfile,
             util.is_namespace,
             ObjectModel.attributes,
-            ClassDef._metaclass_lookup_attribute,
             _find_spec,
             _is_setuptools_namespace,
             _extract_constant_node,

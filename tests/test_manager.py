@@ -84,6 +84,13 @@ def _load_namespace_package_pth(pth: str) -> None:
                 mod_path.append(package_path)
 
 
+def _write(directory: str, name: str, content: str = "") -> str:
+    path = os.path.join(directory, name)
+    with open(path, "w", encoding="utf-8") as stream:
+        stream.write(content)
+    return path
+
+
 class AstroidManagerTest(resources.SysPathSetup, unittest.TestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -276,90 +283,6 @@ class AstroidManagerTest(resources.SysPathSetup, unittest.TestCase):
                 module = self.manager.ast_from_module_name(modname)
         self.assertFalse(module.is_stub)
         self.assertNotIn("value", module.locals)
-
-    def test_unchanged_prefer_stubs_preserves_cache(self) -> None:
-        with mock.patch.dict(manager.AstroidManager.brain, prefer_stubs=False):
-            module = self.manager.ast_from_module_name("unittest")
-            self.manager.prefer_stubs = False
-            cached = self.manager.ast_from_module_name("unittest")
-        self.assertIs(cached, module)
-
-    def test_prefer_stubs_replaces_modules_found_by_name(self) -> None:
-        modname = "cached_preference_module"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with open(
-                os.path.join(tmpdir, f"{modname}.py"), "w", encoding="utf-8"
-            ) as source:
-                source.write("source = True\n")
-            with open(
-                os.path.join(tmpdir, f"{modname}.pyi"), "w", encoding="utf-8"
-            ) as stub:
-                stub.write("stub: bool\n")
-            with (
-                resources.augmented_sys_path([tmpdir]),
-                mock.patch.dict(manager.AstroidManager.brain, prefer_stubs=False),
-            ):
-                source_module = self.manager.ast_from_module_name(modname)
-                self.manager.prefer_stubs = True
-                stub_module = self.manager.ast_from_module_name(modname)
-                self.manager.prefer_stubs = False
-                restored_module = self.manager.ast_from_module_name(modname)
-        self.assertFalse(source_module.is_stub)
-        self.assertTrue(stub_module.is_stub)
-        self.assertFalse(restored_module.is_stub)
-
-    def test_prefer_stubs_keeps_builtins_found_by_name(self) -> None:
-        with mock.patch.dict(manager.AstroidManager.brain, prefer_stubs=False):
-            module = self.manager.ast_from_module_name("builtins", use_cache=False)
-            self.manager.prefer_stubs = True
-        self.assertIs(self.manager.builtins_module, module)
-
-    def test_prefer_stubs_keeps_modules_not_found_by_name(self) -> None:
-        modname = "virtual_module"
-        with mock.patch.dict(manager.AstroidManager.brain, prefer_stubs=False):
-            with self.assertRaises(AstroidImportError):
-                self.manager.ast_from_module_name(modname)
-            module = self.manager.ast_from_string("value = 1", modname)
-            self.manager.prefer_stubs = True
-            cached = self.manager.ast_from_module_name(modname)
-        self.assertIs(cached, module)
-
-    def test_prefer_stubs_invalidates_dependent_inference(self) -> None:
-        dependency = "cached_inference_dependency"
-        consumer = "cached_inference_consumer"
-        global_manager = astroid.MANAGER
-        self.addCleanup(global_manager.clear_cache)
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with open(
-                os.path.join(tmpdir, f"{dependency}.py"), "w", encoding="utf-8"
-            ) as source:
-                source.write("value = 1\n")
-            with open(
-                os.path.join(tmpdir, f"{dependency}.pyi"), "w", encoding="utf-8"
-            ) as stub:
-                stub.write('value = "stub"\n')
-
-            with (
-                resources.augmented_sys_path([tmpdir]),
-                mock.patch.dict(manager.AstroidManager.brain, prefer_stubs=False),
-            ):
-                consumer_module = global_manager.ast_from_string(
-                    f"import {dependency}\n"
-                    f"result = {dependency}.value + {dependency}.value\n",
-                    consumer,
-                )
-                expression = consumer_module.body[1].value
-                assert isinstance(expression, nodes.BinOp)
-                source_result = next(expression.infer())
-
-                global_manager.prefer_stubs = True
-                stub_result = next(expression.infer())
-
-        self.assertIsInstance(source_result, nodes.Const)
-        self.assertEqual(source_result.value, 2)
-        self.assertIsInstance(stub_result, nodes.Const)
-        self.assertEqual(stub_result.value, "stubstub")
 
     def test_c_module_load_error_is_wrapped(self) -> None:
         module_spec = spec.ModuleSpec("broken_builtin", spec.ModuleType.C_BUILTIN)
@@ -684,6 +607,219 @@ class AstroidManagerTest(resources.SysPathSetup, unittest.TestCase):
             self.manager.ast_from_module_name("random")
         # and module not in the deny list shouldn't raise
         self.manager.ast_from_module_name("math")
+
+
+class PreferStubsCacheTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.manager = test_utils.brainless_manager()
+        self.addCleanup(astroid.MANAGER.clear_cache)
+        self.addCleanup(setattr, self.manager, "prefer_stubs", False)
+
+    def test_unchanged_value_keeps_inference_results(self) -> None:
+        node = astroid.extract_node("""
+        import collections
+        collections.namedtuple("A", "x")
+        """)
+        inferred = next(node.infer())
+        self.manager.prefer_stubs = False
+        self.assertIs(next(node.infer()), inferred)
+
+    def test_module_follows_prefer_stubs(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            resources.augmented_sys_path([tmpdir]),
+        ):
+            modname = "module_with_stub"
+            path = _write(tmpdir, f"{modname}.py")
+            _write(tmpdir, f"{modname}.pyi")
+            self.assertFalse(self.manager.ast_from_file(path).is_stub)
+            self.manager.prefer_stubs = True
+            self.assertTrue(self.manager.ast_from_file(path).is_stub)
+            self.assertTrue(self.manager.ast_from_module_name(modname).is_stub)
+            self.manager.prefer_stubs = False
+            self.assertFalse(self.manager.ast_from_module_name(modname).is_stub)
+
+    def test_modules_not_found_again_by_name_are_kept(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            resources.augmented_sys_path([tmpdir]),
+        ):
+            _write(tmpdir, "found_elsewhere.py")
+            path = _write(tmpdir, "renamed.py")
+            _write(tmpdir, "renamed.pyi")
+            modules = [
+                self.manager.ast_from_file(path, modname)
+                for modname in ("not_found", "found_elsewhere", "sys")
+            ]
+            self.manager.prefer_stubs = True
+            for module in modules:
+                self.assertIs(self.manager.ast_from_module_name(module.name), module)
+
+    def test_modules_without_another_source_are_kept(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            resources.augmented_sys_path([tmpdir]),
+        ):
+            _write(tmpdir, "without_stub.py")
+            removed = _write(tmpdir, "removed.py")
+            modules = [
+                self.manager.ast_from_module_name("without_stub"),
+                self.manager.ast_from_module_name("removed"),
+            ]
+            os.remove(removed)
+            with self.assertRaises(AstroidImportError):
+                self.manager.ast_from_module_name("missing")
+            for prefer_stubs in (True, False):
+                self.manager.prefer_stubs = prefer_stubs
+                for module in modules:
+                    self.assertIs(self.manager.astroid_cache[module.name], module)
+
+    def test_module_built_from_string_is_kept(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            resources.augmented_sys_path([tmpdir]),
+        ):
+            modname = "string_with_stub"
+            path = _write(tmpdir, f"{modname}.py")
+            _write(tmpdir, f"{modname}.pyi")
+            module = self.manager.ast_from_string("value = 1", modname, path)
+            self.manager.prefer_stubs = True
+            self.assertIs(self.manager.ast_from_module_name(modname), module)
+
+    def test_extension_follows_prefer_stubs(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            resources.augmented_sys_path([tmpdir]),
+        ):
+            modname = "extension_with_stub"
+            _write(tmpdir, modname + importlib.machinery.EXTENSION_SUFFIXES[0])
+            _write(tmpdir, f"{modname}.pyi", "value: int\n")
+            self.assertNotIn("value", self.manager.ast_from_module_name(modname))
+            self.manager.prefer_stubs = True
+            self.assertIn("value", self.manager.ast_from_module_name(modname))
+            self.manager.prefer_stubs = False
+            self.assertNotIn("value", self.manager.ast_from_module_name(modname))
+
+    def test_extension_not_cached_between_changes_follows_prefer_stubs(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            resources.augmented_sys_path([tmpdir]),
+        ):
+            modname = "extension_with_stub"
+            _write(tmpdir, modname + importlib.machinery.EXTENSION_SUFFIXES[0])
+            _write(tmpdir, f"{modname}.pyi", "value: int\n")
+            self.manager.ast_from_module_name(modname)
+            for prefer_stubs in (True, False, True):
+                self.manager.prefer_stubs = prefer_stubs
+            self.assertIn("value", self.manager.ast_from_module_name(modname))
+
+    def test_extensions_not_built_from_a_stub_are_kept(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            resources.augmented_sys_path([tmpdir]),
+        ):
+            suffix = importlib.machinery.EXTENSION_SUFFIXES[0]
+            _write(tmpdir, f"extension_without_stub{suffix}")
+            _write(tmpdir, f"loaded_later{suffix}")
+            _write(tmpdir, "loaded_later.pyi")
+            loaded = types.ModuleType("loaded_extension")
+            loaded.__file__ = _write(tmpdir, f"loaded_extension{suffix}")
+            _write(tmpdir, "loaded_extension.pyi")
+            self.manager.extension_package_whitelist.add("loaded_extension")
+            with mock.patch.object(
+                manager, "load_module_from_name", return_value=loaded
+            ):
+                modules = [
+                    self.manager.ast_from_module_name("extension_without_stub"),
+                    self.manager.ast_from_module_name("loaded_later"),
+                    self.manager.ast_from_module_name("loaded_extension"),
+                ]
+            self.manager.extension_package_whitelist.add("loaded_later")
+            self.manager.prefer_stubs = True
+            for module in modules:
+                self.assertIs(self.manager.astroid_cache[module.name], module)
+
+    def test_other_modules_named_like_an_extension_are_kept(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            resources.augmented_sys_path([tmpdir]),
+        ):
+            suffix = importlib.machinery.EXTENSION_SUFFIXES[0]
+            _write(tmpdir, f"from_string{suffix}")
+            _write(tmpdir, f"from_file{suffix}")
+            _write(tmpdir, "from_file.pyi")
+            stub = _write(tmpdir, "from_string.pyi")
+            path = _write(tmpdir, "other_file.py")
+            modules = [
+                self.manager.ast_from_string("value = 1", "from_string", stub),
+                self.manager.ast_from_file(path, "from_file"),
+            ]
+            for module in modules:
+                self.manager.ast_from_module_name(module.name, use_cache=False)
+            for prefer_stubs in (True, False):
+                self.manager.prefer_stubs = prefer_stubs
+                for module in modules:
+                    self.assertIs(self.manager.astroid_cache[module.name], module)
+
+    def test_dependent_inference_follows_prefer_stubs(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            resources.augmented_sys_path([tmpdir]),
+        ):
+            _write(tmpdir, "inferred_dependency.py", "value = 1\n")
+            _write(tmpdir, "inferred_dependency.pyi", 'value = "stub"\n')
+            node = astroid.extract_node("""
+            import inferred_dependency
+            inferred_dependency.value + inferred_dependency.value
+            """)
+            self.assertEqual(next(node.infer()).value, 2)
+            astroid.MANAGER.prefer_stubs = True
+            self.assertEqual(next(node.infer()).value, "stubstub")
+
+    def test_inference_tip_result_follows_prefer_stubs(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            resources.augmented_sys_path([tmpdir]),
+        ):
+            _write(tmpdir, "tip_dependency.py", 'field = "from_source"\n')
+            _write(tmpdir, "tip_dependency.pyi", 'field = "from_stub"\n')
+            node = astroid.extract_node("""
+            import collections
+            import tip_dependency
+            collections.namedtuple("A", tip_dependency.field)
+            """)
+            self.assertIn("from_source", next(node.infer()).instance_attrs)
+            astroid.MANAGER.prefer_stubs = True
+            self.assertIn("from_stub", next(node.infer()).instance_attrs)
+
+    def test_metaclass_attribute_follows_prefer_stubs(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            resources.augmented_sys_path([tmpdir]),
+        ):
+            _write(tmpdir, "metaclass_module.py", "class Meta(type):\n    color = 1\n")
+            _write(tmpdir, "metaclass_module.pyi", "class Meta(type):\n    color = 2\n")
+            dog = astroid.extract_node("""
+            import metaclass_module
+            class Dog(metaclass=metaclass_module.Meta): ...
+            """)
+            (color,) = dog.getattr("color", class_context=True)
+            self.assertEqual(color.parent.value.value, 1)
+            astroid.MANAGER.prefer_stubs = True
+            (color,) = dog.getattr("color", class_context=True)
+            self.assertEqual(color.parent.value.value, 2)
+
+    def test_manager_with_its_own_cache_updates_the_shared_cache(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            resources.augmented_sys_path([tmpdir]),
+        ):
+            modname = "shared_with_stub"
+            _write(tmpdir, f"{modname}.py")
+            _write(tmpdir, f"{modname}.pyi")
+            self.assertFalse(astroid.MANAGER.ast_from_module_name(modname).is_stub)
+            self.manager.prefer_stubs = True
+            self.assertTrue(astroid.MANAGER.ast_from_module_name(modname).is_stub)
 
 
 class IsolatedAstroidManagerTest(unittest.TestCase):
