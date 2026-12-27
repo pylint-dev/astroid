@@ -730,6 +730,58 @@ def test_invalid_field_call(module: str) -> None:
     assert inferred[0].is_dataclass
 
 
+def test_cast_receiver_inference_matches_explicit_constructor() -> None:
+    dataclass_call, dataclass_run, explicit_call, explicit_run = astroid.extract_node(
+        """
+    from dataclasses import dataclass
+    from typing import cast
+
+    class Base:
+        def __call__(self):
+            return cast(str, self)
+
+        def run(self):
+            return cast(str, self)
+
+    @dataclass
+    class Data:
+        separator: Base
+
+        def join(self):
+            first = self.separator()
+            second = self.separator.run()
+            first  #@
+            second  #@
+
+    class Explicit:
+        def __init__(self, separator: Base):
+            self.separator = separator
+
+        def join(self):
+            first = self.separator()
+            second = self.separator.run()
+            first  #@
+            second  #@
+    """
+    )
+    for name in (dataclass_call, dataclass_run, explicit_call, explicit_run):
+        inferred = next(name.infer())
+        assert isinstance(inferred, bases.Instance)
+        assert inferred.name == "Base"
+
+
+@pytest.mark.parametrize("signature", ["value: int, /", "*, value: int"])
+def test_constructor_parameter_annotation(signature: str) -> None:
+    value, other = astroid.extract_node(f"""
+    class Example:
+        def __init__(self, {signature}, other):
+            value  #@
+            other  #@
+    """)
+    assert next(value.infer()).pytype() == "builtins.int"
+    assert next(other.infer()) is Uninferable
+
+
 def test_non_dataclass_is_not_dataclass() -> None:
     """Test that something that isn't a dataclass has the correct attribute."""
     module = astroid.parse("""
