@@ -1077,6 +1077,7 @@ def _infer_attribute(
     # pylint: disable=import-outside-toplevel
     from astroid.constraint import get_constraints
     from astroid.nodes import ClassDef
+    from astroid.objects import ExceptionInstance
 
     for owner in node.expr.infer(context):
         if isinstance(owner, util.UninferableBase):
@@ -1094,6 +1095,8 @@ def _infer_attribute(
                 # sys.argv will never be inferable during static analysis
                 # It's value would be the args passed to the linter itself
                 yield util.Uninferable
+            elif type(owner) in (Instance, ExceptionInstance):
+                yield from owner.igetattr(node.attrname, context, lookup_node=node)
             else:
                 yield from owner.igetattr(node.attrname, context)
         except (
@@ -1172,10 +1175,11 @@ class AssignAttr(_base_nodes.LookupMixIn, _base_nodes.ParentAssignNode):
         return _infer_stmts(stmts, context)
 
     @decorators.raise_if_nothing_inferred
-    @decorators.path_wrapper
     def infer_lhs(
         self, context: InferenceContext | None = None
     ) -> Generator[InferenceResult, None, InferenceErrorInfo | None]:
+        # Inferring the updated value already put this AssignAttr on the path.
+        # Reading its previous value is not a recursive write.
         return _infer_attribute(self, context)
 
 

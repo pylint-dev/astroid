@@ -7507,7 +7507,129 @@ def test_recursion_error_metaclass_monkeypatching() -> None:
     assert cls.declared_metaclass() is None
 
 
-@pytest.mark.xfail(reason="Cannot fully infer all the base classes properly.")
+@pytest.mark.parametrize(
+    ("assignment", "expected"),
+    [
+        ("self.x = self.x", 42),
+        ("self.x: int = self.x + 1", 43),
+        ("self.x += self.x", 84),
+    ],
+)
+def test_self_referencing_instance_attribute(assignment: str, expected: int) -> None:
+    node = extract_node(f"""
+    class Base:
+        x = 42
+
+    class Child(Base):
+        def __init__(self):
+            {assignment}
+
+    Child().x
+    """)
+    (value,) = node.infer()
+    assert isinstance(value, nodes.Const)
+    assert value.value == expected
+
+
+def test_self_referencing_instance_attribute_preserves_previous_write() -> None:
+    assignment = extract_node("""
+    class A:
+        x = 42
+
+        def __init__(self):
+            self.x = 7
+            self.x = self.x + 1  #@
+            self.x = 9
+    """)
+    (value,) = assignment.value.infer()
+    assert isinstance(value, nodes.Const)
+    assert value.value == 8
+
+
+def test_self_referencing_instance_attribute_in_loop() -> None:
+    assignment = extract_node("""
+    class A:
+        x = 42
+
+        def __init__(self):
+            for i in (0, 1):
+                if i:
+                    self.x = self.x  #@
+                self.x = "previous iteration"
+    """)
+    assert any(
+        isinstance(value, nodes.Const) and value.value == "previous iteration"
+        for value in assignment.value.infer()
+    )
+
+
+def test_self_referencing_instance_attribute_in_lambda() -> None:
+    assignment = extract_node("""
+    class A:
+        x = 42
+
+        def __init__(self):
+            self.x = lambda old=self.x: self.x  #@
+    """)
+    func = assignment.value
+    (default,) = func.args.defaults[0].infer()
+    assert isinstance(default, nodes.Const)
+    assert default.value == 42
+    assert list(func.body.infer()) == [func]
+
+
+def test_self_referencing_instance_attribute_in_generator() -> None:
+    assignment = extract_node("""
+    class A:
+        items = (1, 2)
+
+        def __init__(self):
+            self.items = (self.items for _ in self.items)  #@
+    """)
+    gen = assignment.value
+    (iterable,) = gen.generators[0].iter.infer()
+    assert isinstance(iterable, nodes.Tuple)
+    assert list(gen.elt.infer()) == [util.Uninferable]
+
+
+def test_self_referencing_instance_attribute_in_comprehension() -> None:
+    assignment = extract_node("""
+    class A:
+        x = 42
+
+        def __init__(self):
+            self.x = [self.x for self.x in (1, 2)]  #@
+    """)
+    assert [item.value for item in assignment.value.elt.infer()] == [1, 2]
+
+
+def test_self_referencing_special_instance_attribute() -> None:
+    node = extract_node("""
+    class A:
+        def __init__(self):
+            self.__class__ = self.__class__
+
+    A().__class__
+    """)
+    assert list(node.infer()) == [node.root()["A"]]
+
+
+def test_self_referencing_instance_attribute_from_base_init() -> None:
+    assignment = extract_node("""
+    class Base:
+        def __init__(self):
+            self.x = 7
+
+    class Child(Base):
+        def __init__(self):
+            super().__init__()
+            self.x = self.x + 1  #@
+    """)
+    (value,) = assignment.value.infer()
+    assert isinstance(value, nodes.Const)
+    assert value.value == 8
+
+
 def test_recursion_error_self_reference_type_call() -> None:
     # Fix for https://github.com/pylint-dev/astroid/issues/199
     code = """
@@ -7523,7 +7645,6 @@ def test_recursion_error_self_reference_type_call() -> None:
     inferred = next(node.infer())
     assert isinstance(inferred, Instance)
     assert inferred.name == "B"
-    # TODO: Cannot infer [B, A, object] but at least the recursion error is gone.
     assert [cls.name for cls in inferred.mro()] == ["B", "A", "object"]
 
 
