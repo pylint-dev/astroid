@@ -1658,7 +1658,7 @@ class Meta(type):
         return dataclass(super().__new__(mcs, name, bases, namespace))
 
 class SubMeta(Meta):
-    pass
+    not_a_field: int = 1
 
 class WithMeta(metaclass=Meta):
     pass
@@ -1732,11 +1732,11 @@ def test_dataclass_transform_does_not_generate_init(class_definition: str) -> No
 
 
 def test_dataclass_transform_marked_class_is_not_a_dataclass() -> None:
-    """Test that the attributes of the marked class itself are not fields."""
+    """Test that the attributes of marked classes and metaclasses are not fields."""
     module = astroid.parse(DATACLASS_TRANSFORMS.format(module="typing"))
-    for name in ("Base", "Meta", "Registry"):
+    for name in ("Base", "Meta", "SubMeta", "Registry"):
         assert not module[name].is_dataclass
-    assert not module["Base"].instance_attrs
+        assert not module[name].instance_attrs
 
 
 def test_dataclass_transform_on_overload() -> None:

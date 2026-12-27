@@ -104,7 +104,12 @@ def _uses_dataclass_transform(node: nodes.ClassDef) -> bool:
 
     try:
         for klass in (node, *node.ancestors()):
-            if klass is not node and _has_dataclass_transform_marker(klass):
+            # The marker of a metaclass is for its instances, not its subclasses
+            if (
+                klass is not node
+                and _has_dataclass_transform_marker(klass)
+                and not klass.is_subtype_of("builtins.type")
+            ):
                 return True
             metaclass = klass.declared_metaclass()
             if isinstance(metaclass, nodes.ClassDef) and any(
