@@ -1134,6 +1134,7 @@ class RandomSampleTest(unittest.TestCase):
             "random.sample(population, 2)",
             "random.sample(population, k=2)",
             "random.sample([1, 2], k=2)",
+            "random.sample([None] * 3, 2)",
             "random.SystemRandom().sample(population, 2)",
         ):
             with self.subTest(call=call):
@@ -1149,7 +1150,8 @@ class RandomSampleTest(unittest.TestCase):
                 ]
                 assert samples
                 for sample in samples:
-                    assert set(sample.elts) <= {astroid.Uninferable}
+                    for elt in sample.elts:
+                        assert elt.inferred() == [astroid.Uninferable]
 
 
 class SubprocessTest(unittest.TestCase):

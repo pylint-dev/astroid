@@ -463,13 +463,33 @@ class ProtocolTests(unittest.TestCase):
             ("[None] * 2", [Uninferable, Uninferable]),
             ("2 * [None]", [Uninferable, Uninferable]),
             ("[None, 1] * 2", [Uninferable, 1, Uninferable, 1]),
+            ("[None] * 2 * 2", [Uninferable] * 4),
+            ("[None, 1] * 2 * 2", [Uninferable, 1] * 4),
+            ("tuple([None] * 2)", [Uninferable, Uninferable]),
+            ("list(([None] * 2 + [1]))", [Uninferable, Uninferable, 1]),
             ("(None,) * 2", [None, None]),
         ):
             with self.subTest(code=code):
                 inferred = extract_node(code).inferred()
                 assert len(inferred) == 1
-                elts = inferred[0].elts
+                elts = [next(elt.infer()) for elt in inferred[0].elts]
                 assert [e if e is Uninferable else e.value for e in elts] == expected
+
+    @staticmethod
+    def test_none_in_multiplied_list_is_a_node() -> None:
+        """The elements must be nodes, because other code calls their methods."""
+        module = astroid.parse("""
+        class A:
+            __slots__ = [None] * 2
+
+            def __init__(self):
+                self.attr = 1
+        """)
+        assert module["A"].slots() is None
+        inferred = extract_node("[None] * 2").inferred()[0]
+        assert not list(inferred.nodes_of_class(nodes.Const))
+        klass = extract_node('type("A", [None] * 2, {})').inferred()[0]
+        assert klass.name == "A"
 
     @staticmethod
     def test_multiplied_list_of_none_filled_in_place() -> None:

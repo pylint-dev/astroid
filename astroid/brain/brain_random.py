@@ -78,7 +78,10 @@ def infer_random_sample(node, context: InferenceContext | None = None):
         # In this case, this will raise a ValueError
         raise UseInferenceDefault
 
-    if any(isinstance(elt, UninferableBase) for elt in inferred_sequence.elts):
+    if any(
+        isinstance(elt, (UninferableBase, nodes.Unknown))
+        for elt in inferred_sequence.elts
+    ):
         raise UseInferenceDefault
 
     try:
