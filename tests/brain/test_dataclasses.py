@@ -8,6 +8,7 @@ import astroid
 from astroid import bases, nodes
 from astroid.const import PY312_PLUS
 from astroid.exceptions import InferenceError
+from astroid.manager import AstroidManager
 from astroid.util import Uninferable
 
 parametrize_module = pytest.mark.parametrize(
@@ -406,11 +407,13 @@ def test_dataclass_order_of_inherited_attributes():
     assert [a.name for a in keyword_only_init.args.kwonlyargs] == ["a", "b", "c"]
 
 
-def test_pydantic_field() -> None:
-    """Test that pydantic.Field attributes are currently Uninferable.
-
-    (Eventually, we can extend the brain to support pydantic.Field)
-    """
+def test_pydantic_field(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test field inference when Pydantic cannot be imported."""
+    monkeypatch.setitem(
+        AstroidManager.brain,
+        "module_denylist",
+        astroid.MANAGER.module_denylist | {"pydantic", "pydantic.dataclasses"},
+    )
     klass, instance = astroid.extract_node("""
     from pydantic import Field
     from pydantic.dataclasses import dataclass
