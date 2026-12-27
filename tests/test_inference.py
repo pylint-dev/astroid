@@ -3186,6 +3186,21 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertEqual(str(errors[0]), "bad operand type for unary ~: slice")
 
+    def test_unary_type_error_for_type_without_name(self) -> None:
+        """The message falls back to the source of a type that has no name."""
+        operand = extract_node("basket[1:2]")
+        with patch("astroid.helpers.object_type", return_value=operand):
+            message = util.BadUnaryOperationMessage(operand, "~", TypeError())
+            self.assertEqual(str(message), "bad operand type for unary ~: basket[1:2]")
+
+    def test_unary_type_error_for_operand_without_name(self) -> None:
+        """The message names the type of an operand that has no name."""
+        operand = extract_node("basket[1:2]")
+        fruit = extract_node("class Fruit: pass")
+        with patch("astroid.helpers.object_type", return_value=fruit):
+            message = util.BadUnaryOperationMessage(operand, "~", TypeError())
+            self.assertEqual(str(message), "bad operand type for unary ~: Fruit")
+
     def test_unary_type_errors_partially_uninferable(self) -> None:
         def patched_infer_unary_op(context):
             return iter([util.BadUnaryOperationMessage(None, None, "msg"), Uninferable])

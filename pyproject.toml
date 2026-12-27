@@ -191,14 +191,18 @@ files = [
   "astroid/brain/brain_uuid.py",
   "astroid/const.py",
   "astroid/context.py",
+  "astroid/decorators.py",
+  "astroid/exceptions.py",
   "astroid/interpreter/__init__.py",
   "astroid/interpreter/_import/",
+  "astroid/interpreter/dunder_lookup.py",
   "astroid/modutils.py",
   "astroid/nodes/const.py",
   "astroid/nodes/scoped_nodes/__init__.py",
   "astroid/nodes/utils.py",
   "astroid/transforms.py",
   "astroid/typing.py",
+  "astroid/util.py",
 ]
 always_false = [
   "PY312_PLUS",
@@ -274,7 +278,6 @@ exclude = [
   "astroid/raw_building.py",
   "astroid/rebuilder.py",
   "astroid/test_utils.py",
-  "astroid/util.py",
 ]
 pythonVersion = "3.11"
 
