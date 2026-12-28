@@ -14,6 +14,7 @@ import pytest
 
 from astroid import builder, nodes
 from astroid.bases import Instance
+from astroid.const import PY316_PLUS
 from astroid.constraint import _CompoundConstraint, constraint_applies
 from astroid.context import _invalidate_cache
 from astroid.nodes._base_nodes import LookupMixIn
@@ -1687,6 +1688,43 @@ def test_bool_op_apply_constraint_from_nested_operand() -> None:
     inferred = node2.test.values[1].inferred()
     assert len(inferred) == 1
     assert inferred[0] is Uninferable
+
+
+@pytest.mark.skipif(
+    not PY316_PLUS, reason="PEP 824 None-coalescing operator, new in 3.16"
+)
+@pytest.mark.parametrize("node", ["x", "x.attr"])
+def test_coalesce_op_constrains_later_operand_to_none(node: str) -> None:
+    """Test that an operand of `??` is None when a later operand is evaluated."""
+    template = """
+    class A:
+        def __init__(self):
+            self.attr = {value}
+    x = {x}
+    {node} ?? y ?? {node}  #@
+    """
+    for value in ("None", "0", "3"):
+        x = value if node == "x" else "A()"
+        coalesce = builder.extract_node(template.format(value=value, x=x, node=node))
+        assert coalesce.values[0].inferred()[0].as_string() == value
+        later = coalesce.values[2].inferred()
+        if value == "None":
+            assert [inferred.value for inferred in later] == [None]
+        else:
+            assert later == [Uninferable]
+
+
+@pytest.mark.skipif(
+    not PY316_PLUS, reason="PEP 824 None-coalescing operator, new in 3.16"
+)
+@pytest.mark.parametrize("condition", ["y", "x is None", "not x"])
+def test_coalesce_op_other_operand_does_not_constrain(condition: str) -> None:
+    """Test that only the value itself is constrained, not what it was tested for."""
+    node = builder.extract_node(f"""
+    x = 3
+    ({condition}) ?? x  #@
+    """)
+    assert [inferred.value for inferred in node.values[1].inferred()] == [3]
 
 
 def test_bool_op_apply_constraint_inside_nested_operand() -> None:

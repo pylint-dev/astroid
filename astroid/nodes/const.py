@@ -8,6 +8,7 @@ OP_PRECEDENCE = {
         [
             ["Lambda"],  # lambda x: x + 1
             ["IfExp"],  # 1 if True else 2
+            ["??"],
             ["or"],
             ["and"],
             ["not"],

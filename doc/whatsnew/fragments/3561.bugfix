@@ -1,0 +1,4 @@
+Fix the inference of ``typing.AnyStr`` on Python 3.16, where the ``typing``
+module only creates it on demand.
+
+Refs #3561
