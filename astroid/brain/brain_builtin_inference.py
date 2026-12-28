@@ -753,6 +753,9 @@ def infer_slice(node, context: InferenceContext | None = None):
         if not isinstance(arg.value, (type(None), int)):
             raise UseInferenceDefault
 
+    if len(args) == 1:
+        # The single argument is the stop bound.
+        args.insert(0, None)
     if len(args) < 3:
         # Make sure we have 3 arguments.
         args.extend([None] * (3 - len(args)))

@@ -5517,6 +5517,8 @@ class ArgumentsTest(unittest.TestCase):
 class SliceTest(unittest.TestCase):
     def test_slice(self) -> None:
         ast_nodes = [
+            ("[1, 2, 3][slice(2)]", [1, 2]),
+            ("[1, 2, 3][slice(-1)]", [1, 2]),
             ("[1, 2, 3][slice(None)]", [1, 2, 3]),
             ("[1, 2, 3][slice(None, None)]", [1, 2, 3]),
             ("[1, 2, 3][slice(None, None, None)]", [1, 2, 3]),
@@ -5548,6 +5550,7 @@ class SliceTest(unittest.TestCase):
 
     def test_slice_attributes(self) -> None:
         ast_nodes = [
+            ("slice(2)", (None, 2, None)),
             ("slice(2, 3, 4)", (2, 3, 4)),
             ("slice(None, None, 4)", (None, None, 4)),
             ("slice(None, 1, None)", (None, 1, None)),
