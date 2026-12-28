@@ -1,0 +1,4 @@
+Infer the callable class and its fields when ``typing.NamedTuple`` is called
+with keyword fields on Python versions before 3.15.
+
+Closes #1259

@@ -15,6 +15,7 @@ from typing import Final
 
 from astroid import arguments, bases, nodes, util
 from astroid.builder import AstroidBuilder, _extract_single_node, extract_node
+from astroid.const import PY315_PLUS
 from astroid.context import InferenceContext
 from astroid.exceptions import (
     AstroidError,
@@ -724,6 +725,21 @@ def infer_typing_namedtuple(
 
     if func.qname() not in TYPING_NAMEDTUPLE_QUALIFIED:
         raise UseInferenceDefault
+
+    # Before Python 3.15, NamedTuple("Point", x=float, y=float) defines
+    # fields in keyword order. Keep them separate from namedtuple options.
+    if not PY315_PLUS and len(node.args) == 1 and node.keywords:
+        typename = util.safe_infer(node.args[0], context)
+        if not isinstance(typename, nodes.Const) or not isinstance(typename.value, str):
+            raise UseInferenceDefault
+        fields = [kw.arg for kw in node.keywords]
+        if None in fields:  # **kwargs may introduce additional fields.
+            raise UseInferenceDefault
+        call = _extract_single_node(
+            f"import collections; collections.namedtuple({typename.value!r}, {fields!r})"
+        )
+        assert isinstance(call, nodes.Call)
+        return infer_named_tuple(call, context)
 
     if len(node.args) != 2:
         raise UseInferenceDefault
