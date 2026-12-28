@@ -1,0 +1,5 @@
+Indexing and slicing instances of ``collections.namedtuple`` and
+``typing.NamedTuple`` now infer the corresponding constructor arguments and
+default values instead of raising ``InferenceError``.
+
+Closes #182

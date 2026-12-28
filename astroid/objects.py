@@ -255,6 +255,74 @@ class DictInstance(bases.Instance):
     special_attributes = objectmodel.DictModel()
 
 
+def _rebind_context(
+    saved: InferenceContext, active: InferenceContext | None
+) -> InferenceContext:
+    """Clone *saved* and its ``extra_context`` with *active* or fresh budget/path."""
+    nodes_inferred = active._nodes_inferred if active is not None else [0]
+    base_path = active.path if active is not None else set()
+    memo: dict[int, InferenceContext] = {}
+
+    def _clone(ctx: InferenceContext) -> InferenceContext:
+        ctx_id = id(ctx)
+        if ctx_id in memo:
+            return memo[ctx_id]
+        cloned = ctx.clone()
+        memo[ctx_id] = cloned
+        cloned._nodes_inferred = nodes_inferred
+        cloned.path = base_path.copy()
+        cloned.extra_context = {
+            node: _clone(extra) for node, extra in ctx.extra_context.items()
+        }
+        return cloned
+
+    return _clone(saved)
+
+
+class NamedTupleInstance(bases.Instance):
+    """Instance of a namedtuple carrying the bound element nodes."""
+
+    def __init__(
+        self,
+        proxied: scoped_nodes.ClassDef,
+        elts: list[InferenceResult],
+        call_context: InferenceContext | None = None,
+        default_indices: frozenset[int] = frozenset(),
+    ) -> None:
+        super().__init__(proxied)
+        self._elts = elts
+        self._call_context = (
+            _rebind_context(call_context, None) if call_context is not None else None
+        )
+        self._default_indices = default_indices
+
+    def _resolve_elt(
+        self, index: int, context: InferenceContext | None
+    ) -> InferenceResult:
+        elt = self._elts[index]
+        if self._call_context is not None and index not in self._default_indices:
+            resolved_ctx = _rebind_context(self._call_context, context)
+            inferred = util.safe_infer(elt, resolved_ctx)
+            return inferred if inferred is not None else util.Uninferable
+        return elt
+
+    def getitem(
+        self,
+        index: SuccessfulInferenceResult,
+        context: InferenceContext | None = None,
+    ) -> InferenceResult:
+        tuple_node = node_classes.Tuple(parent=self._proxied)
+        selected = node_classes._container_getitem(
+            tuple_node, list(range(len(self._elts))), index, context=context
+        )
+        if isinstance(selected, node_classes.Tuple):
+            elt_indices: list[int] = selected.elts  # type: ignore[assignment]
+            resolved = [self._resolve_elt(i, context) for i in elt_indices]
+            selected.postinit(elts=resolved)  # type: ignore[arg-type]
+            return selected
+        return self._resolve_elt(selected, context)
+
+
 def _infer_or_uninferable(
     context: InferenceContext | None, node: node_classes.NodeNG
 ) -> InferenceResult:
