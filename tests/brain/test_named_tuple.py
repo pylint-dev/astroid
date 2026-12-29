@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from astroid import builder, nodes, util
+from astroid.const import PY315_PLUS
 from astroid.exceptions import AttributeInferenceError
 
 
@@ -397,3 +398,29 @@ def test_typing_namedtuple_unresolved_factory_keeps_fields(factory) -> None:
     assert inferred.name == "Client"
     assert list(inferred.instance_attrs) == ["value"]
     assert inferred.getattr("_replace")
+
+
+@pytest.mark.skipif(PY315_PLUS, reason="Keyword fields were removed in Python 3.15")
+def test_typing_namedtuple_keyword_fields() -> None:
+    node = builder.extract_node("""
+    from typing import NamedTuple
+    Point = NamedTuple("Point", x=float, y=float)
+    Point
+    """)
+    inferred = next(node.infer())
+    assert isinstance(inferred, nodes.ClassDef)
+    assert inferred.callable()
+    assert inferred.name == "Point"
+    assert list(inferred.instance_attrs) == ["x", "y"]
+
+
+@pytest.mark.skipif(PY315_PLUS, reason="Keyword fields were removed in Python 3.15")
+def test_typing_namedtuple_keywords_are_not_factory_options() -> None:
+    node = builder.extract_node("""
+    import typing
+    Record = typing.NamedTuple("Record", rename=bool, field_names=str)
+    Record
+    """)
+    inferred = next(node.infer())
+    assert isinstance(inferred, nodes.ClassDef)
+    assert list(inferred.instance_attrs) == ["rename", "field_names"]
