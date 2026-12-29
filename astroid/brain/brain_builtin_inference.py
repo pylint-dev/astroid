@@ -315,7 +315,7 @@ def _container_generic_transform(
         elts = dict.fromkeys(
             key.value if isinstance(key, nodes.Const) else _use_default()
             for key, _ in arg.items
-        )
+        ).keys()
     elif isinstance(arg, nodes.Const) and isinstance(arg.value, (str, bytes)):
         # Don't expand an oversized string into one Const node per character.
         if len(arg.value) > _MAX_INFERABLE_STR_LEN:

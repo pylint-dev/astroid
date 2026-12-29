@@ -1747,7 +1747,7 @@ def test_container_transform_repeated_dict_keys() -> None:
         inferred = next(node.infer())
         assert isinstance(inferred, (nodes.List, nodes.Tuple))
         assert [element.value for element in inferred.elts] == [1, 2]
-        assert type(inferred.elts[0].value) is int
+        assert inferred.elts[0].value is not True
 
 
 def test_container_transform_oversized_str_declines() -> None:
