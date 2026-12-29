@@ -1,0 +1,4 @@
+Assignment expressions (``:=``) are now inferred to the value they assign, so
+``(bag := basket).fruit = "apple"`` makes ``basket.fruit`` infer to ``"apple"``.
+
+Refs #3517
