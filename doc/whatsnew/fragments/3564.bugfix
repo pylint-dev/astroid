@@ -1,0 +1,5 @@
+Add a brain for ``plistlib`` so ``FMT_XML`` and ``FMT_BINARY`` are inferred as
+members of the ``PlistFormat`` enum.
+
+Refs #3564
+Closes pylint-dev/pylint#3348
