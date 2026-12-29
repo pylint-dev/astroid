@@ -1059,8 +1059,11 @@ class RandomSampleTest(unittest.TestCase):
         import random
         random.sample(1*[b], 1)  #@
         """)
+        # The brain gives up, so the result comes from the source of
+        # ``random.sample``, which returns a list.
         inferred = next(node.infer())
-        assert inferred is astroid.Uninferable
+        assert isinstance(inferred, astroid.Instance)
+        assert inferred.pytype() == "builtins.list"
 
     def test_no_crash_on_classdef_clone(self) -> None:
         """Test that random.sample does not crash when cloning ClassDef nodes.
