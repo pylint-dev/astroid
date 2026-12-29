@@ -1,0 +1,4 @@
+Give the inferred ``re.Pattern`` and ``re.Match`` classes the members of the runtime classes, so instances of them (for example a dataclass field annotated with ``re.Pattern[str]``) no longer have every attribute reported as missing.
+
+Refs #3512
+Closes pylint-dev/pylint#7296
