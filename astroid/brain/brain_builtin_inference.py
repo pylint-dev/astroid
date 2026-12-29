@@ -716,6 +716,11 @@ def infer_bool(node, context: InferenceContext | None = None):
         return nodes.Const(False)
 
     argument = node.args[0]
+    if isinstance(argument, nodes.BoolOp):
+        # Its truthiness can be known when its value is not.
+        bool_value = argument.bool_value(context)
+        if not isinstance(bool_value, util.UninferableBase):
+            return nodes.Const(bool_value)
     try:
         inferred = next(argument.infer(context=context))
     except (InferenceError, StopIteration):
