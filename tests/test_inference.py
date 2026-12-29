@@ -2625,7 +2625,10 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         """
         ast = extract_node(code, __name__)
         self.assertInferConst(ast[0], "")
-        for i in range(1, 14):
+        self.assertInferConst(ast[1], "a b c d")
+        for i in range(2, 8):
+            self.assertInferConst(ast[i], " ")
+        for i in range(8, 14):
             self.assertInferConst(ast[i], "")
         for i in range(14, 17):
             self.assertInferConst(ast[i], 0)
@@ -2656,7 +2659,10 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         """
         ast = extract_node(code, __name__)
         self.assertInferConst(ast[0], "")
-        for i in range(1, 14):
+        self.assertInferConst(ast[1], "a b c d")
+        for i in range(2, 8):
+            self.assertInferConst(ast[i], " ")
+        for i in range(8, 14):
             self.assertInferConst(ast[i], "")
         for i in range(14, 17):
             self.assertInferConst(ast[i], 0)
