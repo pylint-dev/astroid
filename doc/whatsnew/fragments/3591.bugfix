@@ -1,0 +1,7 @@
+A condition on a variable is now taken into account when it is combined with a
+condition on something else. With ``stop_listener = None`` as one of the possible
+values, ``if stop_listener and is_running: stop_listener()`` no longer infers
+``None`` for the call, which made pylint emit a false positive ``not-callable``.
+The same goes for the ``else`` branch of ``if x or y:``, where both are false.
+
+Refs #3591
