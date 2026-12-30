@@ -641,6 +641,16 @@ def infer_enum_class(node: nodes.ClassDef) -> nodes.ClassDef:
                 "name"
             ]
             node.locals["name"] = [name_dynamicclassattr]
+        # Python also sets the documented "_name_" and "_value_" attributes on each
+        # member. As above, the name is a string and the value is unknown. Only a
+        # mixin can define them: in an enum body, they can only be annotated.
+        mixins = [klass for klass in mro if not _is_enum_subclass(klass)]
+        for attr, inferred in (
+            ("_name_", nodes.Const("", parent=node)),
+            ("_value_", nodes.Unknown(parent=node)),
+        ):
+            if not any(attr in klass.locals for klass in mixins):
+                node.locals[attr] = [inferred]
         break
     return node
 
