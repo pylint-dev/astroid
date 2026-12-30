@@ -7173,7 +7173,7 @@ def test_property_inference() -> None:
         prop_deleter,
     ) = extract_node(code)
 
-    inferred = next(prop.infer())
+    (inferred,) = prop.infer()
     assert isinstance(inferred, objects.Property)
     assert inferred.pytype() == "builtins.property"
     assert inferred.type == "property"
@@ -7193,6 +7193,122 @@ def test_property_inference() -> None:
     for prop_func in prop_setter, prop_getter, prop_deleter:
         inferred = next(prop_func.infer())
         assert isinstance(inferred, nodes.FunctionDef)
+
+
+def test_property_descriptor_get() -> None:
+    get, fget, value = extract_node("""
+    class A:
+        @property
+        def label(self):
+            return "label"
+
+        value = property(lambda self: 42)
+
+    A.label.__get__ #@
+    A.value.fget #@
+    A.value.fget(A()) #@
+    """)
+    getter = next(get.infer())
+    assert isinstance(getter, BoundMethod)
+    assert getter.qname() == "builtins.property.__get__"
+    assert isinstance(getter.bound, objects.Property)
+    assert next(value.infer()).value == 42
+    accessor = next(fget.infer())
+    assert next(accessor.infer_call_result(None)).value == 42
+
+
+def test_custom_property_get_on_class() -> None:
+    node = extract_node("""
+    class ClassProperty(property):
+        def __get__(self, obj, owner):
+            return self.fget(owner)
+
+    class Inherited(ClassProperty):
+        pass
+
+    class Parent:
+        data = 1
+
+        @Inherited
+        def value(cls):
+            return cls.data
+
+    class Child(Parent):
+        data = 2
+
+    Child.value
+    """)
+    (inferred,) = node.infer()
+    assert isinstance(inferred, nodes.Const)
+    assert inferred.value == 2
+
+
+def test_property_subclass_get_default_and_unknown() -> None:
+    default, custom = extract_node("""
+    class Plain(property):
+        pass
+
+    class Custom(property):
+        __get__ = unknown
+
+    class A:
+        @Plain
+        def first(self):
+            return 1
+
+        @Custom
+        def second(self):
+            return 2
+
+    A.first #@
+    A.second #@
+    """)
+    assert isinstance(next(default.infer()), objects.Property)
+    assert next(custom.infer()) is util.Uninferable
+
+
+def test_metaclass_property_precedes_class_property() -> None:
+    on_class, on_instance, cached = extract_node("""
+    from functools import cached_property
+
+    class BaseMeta(type):
+        @property
+        def value(cls):
+            return 0
+
+    class Meta(BaseMeta):
+        @property
+        def name(cls):
+            return cls.__name__
+
+        @cached_property
+        def value(cls):
+            return 1
+
+    class Parent(metaclass=Meta):
+        value = 2
+
+        @property
+        def name(self):
+            return 42
+
+        @name.setter
+        def name(self, value):
+            pass
+
+    class Child(Parent):
+        pass
+
+    Child.name #@
+    Child().name #@
+    Child.value #@
+    """)
+    (name,) = on_class.infer()
+    assert isinstance(name, nodes.Const)
+    assert name.value == "Child"
+    (value,) = on_instance.infer()
+    assert value.value == 42
+    assert next(cached.infer()).value == 2
 
 
 def test_property_as_string() -> None:

@@ -18,7 +18,7 @@ from functools import cached_property
 from typing import Literal, NoReturn, Self
 
 from astroid import bases, util
-from astroid.context import InferenceContext, copy_context
+from astroid.context import CallContext, InferenceContext, copy_context
 from astroid.exceptions import (
     AttributeInferenceError,
     InferenceError,
@@ -509,6 +509,39 @@ class Property(scoped_nodes.FunctionDef):
 
     special_attributes = objectmodel.PropertyModel()
     type = "property"
+
+    @cached_property
+    def property_class(self) -> scoped_nodes.ClassDef | None:
+        """The property type, or None for other decorators such as cached_property."""
+        decorators = getattr(self.function, "decorators", None)
+        if not decorators:
+            # Created by property(fget), including property(lambda ...).
+            return AstroidManager().builtins_module["property"]
+        for decorator in decorators.nodes:
+            cls = util.safe_infer(decorator)
+            if isinstance(cls, scoped_nodes.ClassDef) and cls.is_subtype_of(
+                "builtins.property"
+            ):
+                return cls
+        return None
+
+    def infer_class_get(
+        self, owner: scoped_nodes.ClassDef, context: InferenceContext
+    ) -> Iterator[InferenceResult]:
+        """Infer descriptor.__get__(None, owner) for access through a class."""
+        cls = self.property_class
+        getter = cls.local_attr("__get__")[0] if cls is not None else None
+        if getter is None or getter.root().name == "builtins":
+            yield self
+        elif isinstance(getter, scoped_nodes.FunctionDef):
+            context = copy_context(context)
+            context.boundnode = None
+            context.callcontext = CallContext(
+                args=[self, node_classes.Const(None), owner], callee=getter
+            )
+            yield from getter.infer_call_result(caller=owner, context=context)
+        else:
+            yield util.Uninferable
 
     def pytype(self) -> Literal["builtins.property"]:
         return "builtins.property"

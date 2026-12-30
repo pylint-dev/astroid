@@ -2468,7 +2468,23 @@ class ClassDef(
                 return result
 
         if class_context:
-            values += self._metaclass_lookup_attribute(name, context)
+            meta_attrs = self._metaclass_lookup_attribute(name, context)
+            # A property on the metaclass wins over definitions in the class
+            # body. Keep computed values from transforms such as Enum.__members__.
+            if (
+                meta_attrs
+                and values
+                and isinstance(values[0], (FunctionDef, node_classes.AssignName))
+            ):
+                from astroid import objects  # pylint: disable=import-outside-toplevel
+
+                for attr in meta_attrs:
+                    if (
+                        isinstance(attr, objects.Property)
+                        and attr.property_class is not None
+                    ):
+                        return [attr]
+            values += meta_attrs
 
         result: list[InferenceResult] = []
         for value in values:
@@ -2514,7 +2530,11 @@ class ClassDef(
                 continue
 
             if isinstance(attr, objects.Property):
-                yield attr
+                # A nearer metaclass definition can shadow this descriptor.
+                if len(attrs) == 1 or (
+                    get_wrapping_class(attr.function) is get_wrapping_class(attrs[0])
+                ):
+                    yield attr
                 continue
             if attr.type == "classmethod":
                 # If the method is a classmethod, then it will
@@ -2548,7 +2568,6 @@ class ClassDef(
         context = copy_context(context)
         context.lookupname = name
 
-        metaclass = self.metaclass(context=context)
         try:
             attributes = self.getattr(name, context, class_context=class_context)
             # If we have more than one attribute, make sure that those starting from
@@ -2599,6 +2618,11 @@ class ClassDef(
             if functions:
                 # Prefer only the last function, unless a property is involved.
                 last_function = functions[-1]
+                # A property's setter is not an additional result of reading it.
+                if last_function is setter and any(
+                    bases._is_property(f) for f in functions[:-1]
+                ):
+                    last_function = None
                 attributes = [
                     a
                     for a in attributes
@@ -2627,19 +2651,15 @@ class ClassDef(
                         yield from function.infer_call_result(
                             caller=self, context=context
                         )
-                    # If we're in a class context, we need to determine if the property
-                    # was defined in the metaclass (a derived class must be a subclass of
-                    # the metaclass of all its bases), in which case we can resolve the
-                    # property. If not, i.e. the property is defined in some base class
-                    # instead, then we return the property object
-                    elif metaclass and function.parent.scope() is metaclass:
-                        # Resolve a property as long as it is not accessed through
-                        # the class itself.
+                    elif inferred in self._metaclass_lookup_attribute(name, context):
+                        # Bind the metaclass getter to the class being accessed.
+                        context.boundnode = None
+                        context.callcontext = CallContext(args=[self], callee=function)
                         yield from function.infer_call_result(
                             caller=self, context=context
                         )
                     else:
-                        yield inferred
+                        yield from inferred.infer_class_get(self, context)
                 else:
                     yield function_to_method(inferred, self)
         except AttributeInferenceError as error:

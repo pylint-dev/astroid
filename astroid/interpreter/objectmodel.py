@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import astroid
 from astroid import bases, nodes, util
-from astroid.context import InferenceContext, copy_context
+from astroid.context import CallContext, InferenceContext, copy_context
 from astroid.exceptions import AttributeInferenceError, InferenceError, NoDefault
 from astroid.manager import AstroidManager
 from astroid.nodes import node_classes
@@ -998,6 +998,11 @@ class PropertyModel(ObjectModel):
         return function
 
     @property
+    def attr___get__(self) -> bases.BoundMethod:
+        descriptor = AstroidManager().builtins_module["property"]["__get__"]
+        return bases.BoundMethod(descriptor, self._instance)
+
+    @property
     def attr_fget(self):
         func = self._instance
 
@@ -1012,6 +1017,15 @@ class PropertyModel(ObjectModel):
                     raise InferenceError(
                         "fget() needs a single argument", target=self, context=context
                     )
+                if isinstance(caller, nodes.Call):
+                    # A custom __get__ can pass the owner to fget instead of
+                    # an instance of the class defining the property.
+                    receiver = util.safe_infer(caller.args[0], context)
+                    if isinstance(receiver, nodes.ClassDef):
+                        context = copy_context(context)
+                        context.callcontext = CallContext(
+                            args=[receiver], callee=func.function
+                        )
 
                 yield from func.function.infer_call_result(
                     caller=caller, context=context
