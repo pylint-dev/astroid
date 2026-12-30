@@ -5255,6 +5255,46 @@ class TestBool(unittest.TestCase):
 
         assert next(iter(context.path))[0].name == "Parent"
 
+    def test_metaclass_getitem_returns_class(self) -> None:
+        """A metaclass ``__getitem__`` receives the class as its first argument."""
+        node = extract_node("""
+        class Meta(type):
+            def __getitem__(cls, item):
+                return cls
+
+        class A(metaclass=Meta):
+            pass
+
+        B = A[int]
+        B[str] #@
+        """)
+        inferred = node.inferred()
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], nodes.ClassDef)
+        assert inferred[0].name == "A"
+
+    def test_union_alias_with_typevar_is_subscriptable(self) -> None:
+        """A ``Union`` alias that keeps a type variable can be subscripted again."""
+        node = extract_node("""
+        from typing import Generic, TypeVar, Union
+
+        T = TypeVar("T")
+        E = TypeVar("E")
+
+        class Ok(Generic[T]):
+            pass
+
+        class Err(Generic[E]):
+            pass
+
+        Result = Union[Ok[T], Err[E]]
+        IntResult = Result[T, ValueError]
+        IntResult[int] #@
+        """)
+        inferred = node.inferred()
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], nodes.ClassDef)
+
 
 class TestType(unittest.TestCase):
     def test_type(self) -> None:
