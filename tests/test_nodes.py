@@ -281,6 +281,31 @@ y = (3).imag
         assert pre_repr == post_repr
         assert pre.as_string().strip() == code.strip()
 
+    def test_yield_parentheses(self) -> None:
+        """A yield expression is only valid without parentheses as a statement or
+        as the value of an assignment.
+        """
+        for statement in (
+            "yield x",
+            "yield from x",
+            "a = yield x",
+            "a = b = yield from x",
+            "a: int = yield x",
+            "a += yield",
+            "return (yield)",
+            "return (yield from x)",
+            "raise (yield x)",
+            "assert (yield x)",
+            "if (yield x):\n        pass",
+            "while (yield from x):\n        pass",
+            "for a in (yield x):\n        pass",
+            "with (yield x) as a:\n        pass",
+            "match (yield x):\n        case 1:\n            pass",
+            "print((yield x))",
+        ):
+            with self.subTest(statement=statement):
+                self.check_as_string_ast_equality(f"\ndef func():\n    {statement}")
+
     def test_class_def(self) -> None:
         code = """
 import abc

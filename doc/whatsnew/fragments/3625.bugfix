@@ -1,0 +1,5 @@
+``as_string()`` now keeps the parentheses around a ``yield`` or ``yield from`` expression
+everywhere the grammar requires them, such as in ``return (yield x)`` or ``if (yield x):``.
+The rendered code was a syntax error without them.
+
+Refs #3625
