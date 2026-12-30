@@ -15,7 +15,7 @@ import itertools
 import os
 from collections.abc import Generator, Iterable, Iterator, Sequence
 from functools import cached_property, lru_cache
-from typing import TYPE_CHECKING, ClassVar, Literal, NoReturn, Self, cast
+from typing import TYPE_CHECKING, ClassVar, Literal, NoReturn, Self
 
 from astroid import bases, protocols, util
 from astroid.const import PY314_PLUS
@@ -1701,42 +1701,25 @@ class FunctionDef(
         class attributes, not the function's own parameters.
         ``from __future__ import annotations`` keeps the function scope.
         """
-        if "annotations" in self.root().future_imports:
-            return None
         frame = self.parent.frame()
         if not isinstance(frame, ClassDef):
             return None
         if not self._node_is_in_annotations(node):
             return None
+        if "annotations" in self.root().future_imports:
+            return None
         return frame
 
-    def _annotation_roots(self) -> list[NodeNG]:
-        roots: list[NodeNG] = []
-        if self.returns is not None:
-            roots.append(self.returns)
-        arguments = self.args
-        for group in (
-            arguments.annotations,
-            arguments.posonlyargs_annotations,
-            arguments.kwonlyargs_annotations,
-        ):
-            roots.extend(item for item in group if item is not None)
-        if arguments.varargannotation is not None:
-            roots.append(arguments.varargannotation)
-        if arguments.kwargannotation is not None:
-            roots.append(arguments.kwargannotation)
-        return roots
-
     def _node_is_in_annotations(self, node: LookupMixIn) -> bool:
-        roots = self._annotation_roots()
-        if not roots:
-            return False
-        root_ids = {id(item) for item in roots}
-        current: NodeNG = node
-        while current is not self:
-            if id(current) in root_ids:
+        """Stop at a body statement before inspecting the signature."""
+        current: NodeNG | None = node
+        while current is not None and not current.is_statement:
+            if current is self.returns:
                 return True
-            current = cast("NodeNG", current.parent)
+            if current.parent is self.args:
+                # Arguments also contains defaults, which are not annotations.
+                return current in self.args.get_annotations()
+            current = current.parent
         return False
 
     def _type_param_assignments(self, name: str) -> list[NodeNG]:
@@ -2415,6 +2398,10 @@ class ClassDef(
 
         :returns: An :class:`~astroid.Instance` of the :class:`ClassDef` node
         """
+        # Without explicit bases the only possible ancestor is object.
+        if not self.bases and self.name not in EXCEPTION_BASE_CLASSES:
+            return bases.Instance(self)
+
         from astroid import objects  # pylint: disable=import-outside-toplevel
 
         try:

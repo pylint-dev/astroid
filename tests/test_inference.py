@@ -6856,6 +6856,14 @@ def test_subclass_of_exception(code) -> None:
     assert args.qname() == "builtins.tuple"
 
 
+def test_plain_class_instantiation_skips_mro() -> None:
+    cls = extract_node("class Plain: pass")
+    with patch.object(cls, "mro") as mro:
+        instance = cls.instantiate_class()
+    mro.assert_not_called()
+    assert instance._proxied is cls
+
+
 def test_ifexp_inference() -> None:
     code = """
     def truth_branch():
