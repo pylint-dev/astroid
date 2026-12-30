@@ -7839,6 +7839,40 @@ def test_function_def_cached_generator() -> None:
     next(funcdef._infer())
 
 
+@pytest.mark.parametrize("function", ["def", "async def"])
+def test_generator_instance_is_not_subscriptable(function: str) -> None:
+    subscript = extract_node(f"""
+    {function} produce():
+        yield 42
+    produce()[0]  #@
+    """)
+    with pytest.raises(InferenceError):
+        next(subscript.infer())
+
+
+@pytest.mark.parametrize("target", ["[value]", "(value,)"])
+def test_unpacking_generator_does_not_infer_its_class(target: str) -> None:
+    value = extract_node(f"""
+    def produce():
+        yield input()
+    {target} = produce()
+    value  #@
+    """)
+    assert value.inferred() == [Uninferable]
+
+
+@pytest.mark.parametrize("generator_type", ["GeneratorType", "AsyncGeneratorType"])
+def test_generator_class_accepts_type_arguments(generator_type: str) -> None:
+    subscript, klass = extract_node(f"""
+    from types import {generator_type}
+    {generator_type}[int]  #@
+    {generator_type}  #@
+    """)
+    inferred = next(subscript.infer())
+    assert isinstance(inferred, nodes.ClassDef)
+    assert inferred is next(klass.infer())
+
+
 class TestOldStyleStringFormatting:
     @pytest.mark.parametrize(
         "format_string",
