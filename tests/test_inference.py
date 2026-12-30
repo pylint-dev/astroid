@@ -7196,7 +7196,7 @@ def test_property_inference() -> None:
 
 
 def test_property_descriptor_get() -> None:
-    get, fget, value = extract_node("""
+    get, fget, value, missing_instance = extract_node("""
     class A:
         @property
         def label(self):
@@ -7207,6 +7207,7 @@ def test_property_descriptor_get() -> None:
     A.label.__get__ #@
     A.value.fget #@
     A.value.fget(A()) #@
+    A.value.fget() #@
     """)
     getter = next(get.infer())
     assert isinstance(getter, BoundMethod)
@@ -7215,6 +7216,8 @@ def test_property_descriptor_get() -> None:
     assert next(value.infer()).value == 42
     accessor = next(fget.infer())
     assert next(accessor.infer_call_result(None)).value == 42
+    with pytest.raises(InferenceError, match="needs a single argument"):
+        next(accessor.infer_call_result(missing_instance))
 
 
 def test_custom_property_get_on_class() -> None:
