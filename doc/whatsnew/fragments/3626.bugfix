@@ -1,0 +1,6 @@
+Subscripting a class whose metaclass defines ``__getitem__`` now passes the class
+to that method, instead of an instance of the class. This fixes a false positive
+``unsubscriptable-object`` in pylint when a ``Union`` alias that keeps a type
+variable is subscripted again.
+
+Refs #3626
