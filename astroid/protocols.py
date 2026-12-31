@@ -111,9 +111,11 @@ def _old_style_format_too_large(template: str | bytes, values: object) -> bool:
     """Whether ``template % values`` would exceed ``_MAX_INFERRED_SIZE``.
 
     Walks the conversion specifiers the way CPython parses them, resolving
-    ``*`` width/precision fields from the positional arguments.
+    ``*`` width/precision fields from the positional arguments and summing
+    estimated output size across all literals and conversions.
     """
-    if isinstance(template, bytes):
+    is_bytes = isinstance(template, bytes)
+    if is_bytes:
         template = template.decode("latin-1")
     if isinstance(values, dict):
         args: tuple[object, ...] = ()
@@ -122,14 +124,20 @@ def _old_style_format_too_large(template: str | bytes, values: object) -> bool:
     else:
         args = (values,)
     index = 0  # next positional argument
+    total = 0
     i, end = 0, len(template)
     while i < end:
         if template[i] != "%":
+            total += 1
+            if total > _MAX_INFERRED_SIZE:
+                return True
             i += 1
             continue
         i += 1
+        mapping_key: str | None = None
         if i < end and template[i] == "(":
             # Skip the mapping key, counting nested parentheses like CPython.
+            key_start = i + 1
             depth, i = 1, i + 1
             while i < end and depth:
                 if template[i] == "(":
@@ -137,8 +145,12 @@ def _old_style_format_too_large(template: str | bytes, values: object) -> bool:
                 elif template[i] == ")":
                     depth -= 1
                 i += 1
+            if depth == 0:
+                mapping_key = template[key_start : i - 1]
         while i < end and template[i] in "#0- +":
             i += 1
+        width = 0
+        precision: int | None = None
         for dot in ("", "."):  # width, then precision
             if dot:
                 if i >= end or template[i] != ".":
@@ -150,21 +162,57 @@ def _old_style_format_too_large(template: str | bytes, values: object) -> bool:
                     star = args[index]
                     index += 1
                     # A negative width means left-justify with that magnitude.
-                    if isinstance(star, int) and abs(star) > _MAX_INFERRED_SIZE:
-                        return True
+                    if isinstance(star, int):
+                        if abs(star) > _MAX_INFERRED_SIZE:
+                            return True
+                        if dot:
+                            precision = max(0, star)
+                        else:
+                            width = abs(star)
             else:
                 start = i
                 while i < end and "0" <= template[i] <= "9":
                     i += 1
                 digits = template[start:i]
                 # len > 9 already exceeds the cap and avoids int() choking.
-                if digits and (len(digits) > 9 or int(digits) > _MAX_INFERRED_SIZE):
-                    return True
+                if digits:
+                    if len(digits) > 9 or int(digits) > _MAX_INFERRED_SIZE:
+                        return True
+                    parsed = int(digits)
+                    if dot:
+                        precision = parsed
+                    else:
+                        width = parsed
         while i < end and template[i] in "hlL":
             i += 1
         if i < end:
-            if template[i] != "%":
+            conv = template[i]
+            if conv == "%":
+                total += 1
+            else:
+                val: object = None
+                has_val = False
+                if mapping_key is not None and isinstance(values, dict):
+                    lookup_key: object = (
+                        mapping_key.encode("latin-1") if is_bytes else mapping_key
+                    )
+                    if lookup_key in values:
+                        val = values[lookup_key]
+                        has_val = True
+                elif index < len(args):
+                    val = args[index]
+                    has_val = True
                 index += 1  # the conversion itself consumes an argument
+                val_len = 0
+                if has_val and isinstance(val, (str, bytes)) and conv in "sra":
+                    val_len = len(val)
+                    if precision is not None:
+                        val_len = min(val_len, precision)
+                elif conv in "diouxXeEfFgG" and precision is not None:
+                    val_len = precision
+                total += max(width, val_len)
+            if total > _MAX_INFERRED_SIZE:
+                return True
             i += 1
     return False
 

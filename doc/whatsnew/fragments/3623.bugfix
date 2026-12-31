@@ -1,0 +1,8 @@
+Enforce the formatted string inference size cap across the aggregate output
+of f-strings, ``str.format()``, and old-style ``%`` formatting, rather than
+only checking individual format specifiers. Multiple fields below the
+per-field limit, nested constant format specs, and repeated interpolation of
+large strings now yield ``Uninferable`` once the combined output exceeds the
+cap.
+
+Closes #3623

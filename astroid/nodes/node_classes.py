@@ -4867,7 +4867,7 @@ class JoinedStr(NodeNG):
                 if not uninferable_already_generated:
                     uninferable_already_generated = True
                     yield util.Uninferable
-                    continue
+                continue
             yield inferred
 
     @classmethod
@@ -4879,19 +4879,36 @@ class JoinedStr(NodeNG):
         if len(nodes) == 1:
             for node in cls._safe_infer_from_node(nodes[0], context):
                 if isinstance(node, Const):
-                    yield node
+                    if (
+                        isinstance(node.value, str)
+                        and len(node.value) > util.MAX_FORMATTED_SIZE
+                    ):
+                        yield util.Uninferable
+                    else:
+                        yield node
                     continue
                 yield Const(UNINFERABLE_VALUE)
             return
         for prefix in cls._safe_infer_from_node(nodes[0], context):
+            prefix_str = (
+                str(prefix.value) if isinstance(prefix, Const) else UNINFERABLE_VALUE
+            )
+            if len(prefix_str) > util.MAX_FORMATTED_SIZE:
+                yield util.Uninferable
+                continue
             for suffix in cls._infer_from_values(nodes[1:], context):
-                result = ""
-                for node in (prefix, suffix):
-                    if isinstance(node, Const):
-                        result += str(node.value)
-                        continue
-                    result += UNINFERABLE_VALUE
-                yield Const(result)
+                if suffix is util.Uninferable:
+                    yield util.Uninferable
+                    continue
+                suffix_str = (
+                    str(suffix.value)
+                    if isinstance(suffix, Const)
+                    else UNINFERABLE_VALUE
+                )
+                if len(prefix_str) + len(suffix_str) > util.MAX_FORMATTED_SIZE:
+                    yield util.Uninferable
+                    continue
+                yield Const(prefix_str + suffix_str)
 
     @classmethod
     def _safe_infer_from_node(

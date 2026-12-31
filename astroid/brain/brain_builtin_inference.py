@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import itertools
-import re
 from collections.abc import Callable, Iterable, Iterator
 from functools import lru_cache, partial
 from typing import NoReturn, cast
@@ -53,27 +52,95 @@ _MAX_INFERABLE_STR_LEN = int(1e8)
 
 
 @lru_cache(maxsize=1)
-def _get_bounded_formatter():
-    """Build the formatter lazily: importing ``string`` is costly at import time."""
+def _get_bounded_formatter_cls():
+    """Build the formatter class lazily: importing ``string`` is costly at import time."""
     import string  # pylint: disable=import-outside-toplevel
 
     class _BoundedFormatter(string.Formatter):
-        """A ``str.format`` implementation that refuses oversized width/precision.
+        """A ``str.format`` implementation that bounds single-field and total size.
 
-        The only multi-digit numbers in a format spec are the width and the
-        precision, so bailing when any digit run exceeds the limit covers both.
-        Nested replacement fields ("{:>{}}") are already resolved by ``Formatter``
-        before ``format_field`` runs, so this also catches sizes passed as
-        arguments.
+        Tracks cumulative output length across all literal spans and formatted
+        fields so repeated or multi-field templates cannot exceed the inference
+        cap even when every individual field is below it.
         """
 
+        def __init__(self, limit: int) -> None:
+            self._limit = limit
+            self._total = 0
+
         def format_field(self, value: object, format_spec: str) -> str:
-            for size in re.findall(r"\d+", format_spec):
-                if int(size) > _MAX_FORMAT_FIELD_SIZE:
-                    raise ValueError("format field size exceeds inference limit")
+            if util.format_spec_size_estimate(format_spec) > self._limit:
+                raise ValueError("format field size exceeds inference limit")
+            if util.format_spec_width(format_spec) > self._limit - self._total:
+                raise ValueError("formatted string exceeds inference limit")
+            if (
+                isinstance(value, str)
+                and "." not in format_spec
+                and len(value) > self._limit - self._total
+            ):
+                raise ValueError("formatted string exceeds inference limit")
             return cast(str, super().format_field(value, format_spec))
 
-    return _BoundedFormatter()
+        def _vformat(
+            self,
+            format_string: str,
+            args: Iterable[object],
+            kwargs: dict[str, object],
+            used_args: set[object],
+            recursion_depth: int,
+            auto_arg_index: int = 0,
+        ) -> tuple[str, int]:
+            if recursion_depth < 0:
+                raise ValueError("Max string recursion exceeded")
+            result: list[str] = []
+            for literal_text, field_name, format_spec, conversion in self.parse(
+                format_string
+            ):
+                if literal_text:
+                    self._total += len(literal_text)
+                    if self._total > self._limit:
+                        raise ValueError("formatted string exceeds inference limit")
+                    result.append(literal_text)
+                if field_name is not None:
+                    if field_name == "":
+                        if auto_arg_index is False:
+                            raise ValueError(
+                                "cannot switch from manual field specification to "
+                                "automatic field numbering"
+                            )
+                        field_name = str(auto_arg_index)
+                        auto_arg_index += 1
+                    elif field_name.isdigit():
+                        if auto_arg_index:
+                            raise ValueError(
+                                "cannot switch from automatic field numbering to "
+                                "manual field specification"
+                            )
+                        auto_arg_index = False  # type: ignore[assignment]
+                    obj, arg_used = self.get_field(field_name, args, kwargs)
+                    used_args.add(arg_used)
+                    obj = self.convert_field(obj, conversion)
+                    assert format_spec is not None
+                    # Nested format specs are formatted without charging the
+                    # spec text itself against the final output length.
+                    saved_total = self._total
+                    format_spec, auto_arg_index = self._vformat(
+                        format_spec,
+                        args,
+                        kwargs,
+                        used_args,
+                        recursion_depth - 1,
+                        auto_arg_index=auto_arg_index,
+                    )
+                    self._total = saved_total
+                    formatted = self.format_field(obj, format_spec)
+                    self._total += len(formatted)
+                    if self._total > self._limit:
+                        raise ValueError("formatted string exceeds inference limit")
+                    result.append(formatted)
+            return "".join(result), auto_arg_index
+
+    return _BoundedFormatter
 
 
 STR_CLASS = """
@@ -1132,12 +1199,15 @@ def _infer_str_format_call(
 
     keyword_values: dict[str, str] = {k: v.value for k, v in inferred_keyword.items()}
 
-    formatter = _get_bounded_formatter()
+    formatter = _get_bounded_formatter_cls()(_MAX_FORMAT_FIELD_SIZE)
     try:
         fields = list(formatter.parse(format_template))
     except ValueError:
         return iter([util.Uninferable])
-    if any(spec and util.format_spec_too_large(spec) for _, _, spec, _ in fields):
+    if any(
+        spec and util.format_spec_size_estimate(spec) > _MAX_FORMAT_FIELD_SIZE
+        for _, _, spec, _ in fields
+    ):
         return iter([util.Uninferable])
 
     try:
