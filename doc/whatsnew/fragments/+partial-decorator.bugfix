@@ -1,0 +1,4 @@
+Keep instance methods correctly classified when a decorator factory returns a
+``functools.partial`` of a static method.
+
+Fixes `pylint-dev/pylint#5441 <https://github.com/pylint-dev/pylint/issues/5441>`_.

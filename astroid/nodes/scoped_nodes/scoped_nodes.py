@@ -849,6 +849,9 @@ def _infer_decorator_callchain(node):
     """Detect decorator call chaining and see if the end result is a
     static or a classmethod.
     """
+    # pylint: disable-next=import-outside-toplevel
+    from astroid import objects
+
     if not isinstance(node, FunctionDef):
         return None
     if not node.parent:
@@ -856,6 +859,10 @@ def _infer_decorator_callchain(node):
     try:
         result = next(node.infer_call_result(node.parent), None)
     except InferenceError:
+        return None
+    # A partial carries the wrapped function's decorators as metadata.
+    # Those decorators do not apply to the partial itself.
+    if isinstance(result, objects.PartialFunction):
         return None
     if isinstance(result, bases.Instance):
         result = result._proxied

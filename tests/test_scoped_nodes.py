@@ -774,6 +774,24 @@ class FunctionNodeTest(ModuleLoader, unittest.TestCase):
         self.assertEqual(node.locals["staticmethod_wrapped"][0].type, "staticmethod")
         self.assertEqual(node.locals["long_classmethod"][0].type, "classmethod")
 
+    def test_decorator_factory_returning_partial_of_staticmethod(self) -> None:
+        method = builder.extract_node("""
+            from functools import partial
+
+            class Decorators:
+                @staticmethod
+                def decorate(func=None, *, configured=False):
+                    if not configured:
+                        return partial(Decorators.decorate, configured=True)
+                    return func
+
+            class Example:
+                @Decorators.decorate()
+                def run(self):  #@
+                    pass
+        """)
+        self.assertEqual(method.type, "method")
+
     def test_decorator_factory_returning_classmethod_subclass(self) -> None:
         node = builder.extract_node("""
         class my_classmethod(classmethod):
