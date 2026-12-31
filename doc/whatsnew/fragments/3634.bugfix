@@ -1,0 +1,4 @@
+Add extra path for fallback that accepts ``SourceFileLoader`` and ``SourcelessFileLoader``, not just ``FrozenImporter``.
+To cover the case when frozen_modules=off.
+
+Closes #3634.
