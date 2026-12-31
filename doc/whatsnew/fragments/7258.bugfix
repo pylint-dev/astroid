@@ -1,0 +1,6 @@
+Infer what a class call returns from its ``__new__`` method, when everything that
+method returns can be inferred, instead of always an instance of the class. This
+fixes a ``no-member`` false positive in pylint when ``__new__`` returns an instance
+of another class.
+
+Closes pylint-dev/pylint#7258
