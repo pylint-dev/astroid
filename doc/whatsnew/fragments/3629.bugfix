@@ -1,0 +1,7 @@
+``numpy.ndarray.reshape`` and ``numpy.ndarray.resize`` take the shape as separate
+arguments too, next to keywords such as ``order`` and ``copy``. This fixes false
+positives for ``too-many-function-args``, ``redundant-keyword-arg`` and
+``unexpected-keyword-arg`` on calls such as ``x.reshape(3, 2, 2, order="F")``.
+
+Refs #3629
+Closes pylint-dev/pylint#7883
