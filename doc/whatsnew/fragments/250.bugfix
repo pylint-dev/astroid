@@ -1,0 +1,5 @@
+Class bodies now track their own ``global`` declarations. Assignments and
+imports declared global no longer appear as class attributes.
+
+Refs #250
+Closes pylint-dev/pylint#7098
