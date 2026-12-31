@@ -1948,6 +1948,7 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
             "recursive": "return cls(arg)",
             "base instance": "return super().__new__(cls)",
             "unrelated __new__": "return Other.__new__(cls)",
+            "rebound cls": "cls = Other; return object.__new__(cls)",
         }
         for name, body in bodies.items():
             with self.subTest(name):
@@ -1963,6 +1964,30 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
                 """)
                 inferred = node.inferred()
                 self.assertEqual([i.pytype() for i in inferred], [".A"])
+
+    def test__new__without_named_first_argument(self) -> None:
+        node = extract_node("""
+            class Other:
+                pass
+            class A:
+                def __new__(*args):
+                    return Other()
+            A() #@
+        """)
+        self.assertEqual([i.pytype() for i in node.inferred()], [".Other"])
+
+    def test__new__does_not_use_inference_budget_of_caller(self) -> None:
+        """A ``__new__`` that is too long to infer gives an instance of the class."""
+        zero = " + ".join(["0"] * InferenceContext.max_inferred)
+        node = extract_node(f"""
+            class Other:
+                pass
+            class A:
+                def __new__(cls):
+                    return [Other()][{zero}]
+            A() #@
+        """)
+        self.assertEqual([i.pytype() for i in node.inferred()], [".A"])
 
     def test__new__mutual_recursion(self) -> None:
         node = extract_node("""

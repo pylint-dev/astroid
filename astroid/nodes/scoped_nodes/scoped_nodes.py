@@ -899,6 +899,16 @@ def _delegates_to_unrelated_dunder_new(node: FunctionDef, mro: list[ClassDef]) -
     return False
 
 
+def _rebinds_first_argument(node: FunctionDef) -> bool:
+    """Check if a function assigns something else to its first argument.
+
+    ``if cls is Base: cls = Child`` is inferred as both classes, because the
+    condition is not evaluated.
+    """
+    arguments = node.args.arguments
+    return bool(arguments) and len(node.locals[arguments[0].name]) > 1
+
+
 class Lambda(_base_nodes.FilterStmtsBaseNode, LocalsDictNodeNG):
     """Class representing an :class:`ast.Lambda` node.
 
@@ -2182,10 +2192,13 @@ class ClassDef(
             or dunder_new.root().name == "builtins"
             # ``__new__`` can call the class again
             or self._is_inferring_dunder_new
+            or _rebinds_first_argument(dunder_new)
             or _delegates_to_unrelated_dunder_new(dunder_new, mro)
         ):
             return default
 
+        context = context or InferenceContext()
+        nodes_inferred = context.nodes_inferred
         self._is_inferring_dunder_new = True
         try:
             results = list(
@@ -2195,6 +2208,9 @@ class ClassDef(
             return default
         finally:
             self._is_inferring_dunder_new = False
+            # Do not let ``__new__`` use up the inference budget of the caller,
+            # which would then be uninferable instead of an instance of the class
+            context.nodes_inferred = nodes_inferred
 
         inferred: list[InferenceResult] = []
         for result in results:
