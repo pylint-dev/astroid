@@ -7328,6 +7328,35 @@ def test_classmethod_from_builtins_inferred_as_bound() -> None:
     assert isinstance(next(second_node.infer()), BoundMethod)
 
 
+@pytest.mark.parametrize("descriptor", ["classmethod", "staticmethod"])
+@pytest.mark.parametrize(
+    "setup, decorator",
+    [
+        ("from builtins import {} as alias", "alias"),
+        ("import builtins as b", "b.{}"),
+        ("alias = {}", "alias"),
+        ("class alias({}): pass", "alias"),
+    ],
+)
+def test_aliased_builtin_descriptor(
+    descriptor: str, setup: str, decorator: str
+) -> None:
+    """The type of a method does not depend on the name of its decorator."""
+    method, access = extract_node(f"""
+    {setup.format(descriptor)}
+
+    class Foo:
+        @{decorator.format(descriptor)}
+        def bar(arg):  #@
+            pass
+
+    Foo.bar  #@
+    """)
+    assert method.type == descriptor
+    inferred = next(access.infer())
+    assert isinstance(inferred, BoundMethod) is (descriptor == "classmethod")
+
+
 def test_infer_dict_passes_context() -> None:
     code = """
     k = {}
