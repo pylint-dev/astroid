@@ -234,20 +234,62 @@ def _builtin_dispatch_transform(
         builtin_name = "dict.fromkeys"
     transform = _BUILTIN_INFERENCE_FUNCS[builtin_name]
     result = transform(node, context=context)
-    if result:
-        if not result.parent:
+    results = result if isinstance(result, tuple) else (result,)
+    for inferred in results:
+        if not inferred or isinstance(inferred, util.UninferableBase):
+            continue
+        if not inferred.parent:
             # Let the transformation function determine
             # the parent for its result. Otherwise,
             # we set it to be the node we transformed from.
-            result.parent = node
+            inferred.parent = node
 
-        if result.lineno is None:
-            result.lineno = node.lineno
+        if inferred.lineno is None:
+            inferred.lineno = node.lineno
         # Can be a 'Module' see https://github.com/pylint-dev/pylint/issues/4671
         # We don't have a regression test on this one: be careful
-        if hasattr(result, "col_offset") and result.col_offset is None:
-            result.col_offset = node.col_offset
-    return iter([result])
+        if hasattr(inferred, "col_offset") and inferred.col_offset is None:
+            inferred.col_offset = node.col_offset
+    return iter(results)
+
+
+def _container_from_call(
+    arg: nodes.Call,
+    context: InferenceContext | None,
+    transform: Callable[[SuccessfulInferenceResult], nodes.BaseContainer | None],
+) -> tuple[InferenceResult, ...]:
+    """Keep possible contents of a direct call, without guessing its return path."""
+    limit = AstroidManager().max_inferable_values
+    candidates: list[InferenceResult] = []
+    uncertain = False
+    try:
+        for index, inferred in enumerate(arg.infer(context=context)):
+            # Leave no budget-dependent result in the inference-tip cache.
+            if context is not None and context.nodes_inferred > context.max_inferred:
+                raise UseInferenceDefault
+            if index >= limit:
+                uncertain = True
+                break
+            if isinstance(inferred, util.UninferableBase):
+                uncertain = True
+                continue
+            try:
+                value = transform(inferred)
+            except UseInferenceDefault:
+                # Only this alternative was unsuitable for explicit inference.
+                uncertain = True
+                continue
+            if value is None:
+                uncertain = True
+            else:
+                candidates.append(value)
+    except InferenceError:
+        uncertain = True
+    if not candidates:
+        raise UseInferenceDefault
+    if uncertain:
+        candidates.append(util.Uninferable)
+    return tuple(candidates)
 
 
 def _container_generic_inference(
@@ -255,7 +297,7 @@ def _container_generic_inference(
     context: InferenceContext | None,
     node_type: type[nodes.BaseContainer],
     transform: Callable[[SuccessfulInferenceResult], nodes.BaseContainer | None],
-) -> nodes.BaseContainer:
+) -> nodes.BaseContainer | tuple[InferenceResult, ...]:
     args = node.args
     if not args:
         return node_type(
@@ -271,6 +313,8 @@ def _container_generic_inference(
     (arg,) = args
     transformed = transform(arg)
     if not transformed:
+        if isinstance(arg, nodes.Call):
+            return _container_from_call(arg, context, transform)
         try:
             inferred = next(arg.infer(context=context))
         except (InferenceError, StopIteration) as exc:
@@ -332,7 +376,7 @@ def _infer_builtin_container(
     klass: type[nodes.BaseContainer],
     iterables: tuple[type[nodes.NodeNG] | type[ContainerObjects], ...],
     build_elts: BuiltContainers,
-) -> nodes.BaseContainer:
+) -> nodes.BaseContainer | tuple[InferenceResult, ...]:
     transform_func = partial(
         _container_generic_transform,
         context=context,
@@ -1160,7 +1204,8 @@ def _infer_str_format_call(
 # per builtin would run its own predicate on every Call node; the dispatcher
 # does the ``isinstance``/name lookup once and routes via this dict.
 _BuiltinInferFn = Callable[
-    [nodes.Call, InferenceContext | None], SuccessfulInferenceResult | None
+    [nodes.Call, InferenceContext | None],
+    SuccessfulInferenceResult | tuple[InferenceResult, ...] | None,
 ]
 _BUILTIN_INFERENCE_FUNCS: dict[str, _BuiltinInferFn] = {
     "bool": infer_bool,
