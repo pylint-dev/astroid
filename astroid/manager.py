@@ -14,7 +14,7 @@ import os
 import types
 import zipimport
 from collections.abc import Callable, Iterator, Sequence
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 from astroid import nodes
 from astroid.builder import AstroidBuilder, build_namespace_package_module
@@ -37,9 +37,23 @@ from astroid.modutils import (
     modpath_from_file,
 )
 from astroid.transforms import TransformVisitor
-from astroid.typing import AstroidManagerBrain, InferenceResult
+from astroid.typing import AstroidManagerBrain, InferenceResult, TransformFn
+
+if TYPE_CHECKING:
+    from astroid.transforms import _Predicate, _VisitedNodeT
 
 ZIP_IMPORT_EXTS = (".zip", ".egg", ".whl", ".pyz", ".pyzw")
+
+
+class _TransformRegistration(Protocol):
+    """The signature of TransformVisitor.[un]register_transform."""
+
+    def __call__(
+        self,
+        node_class: type[_VisitedNodeT],
+        transform: TransformFn[_VisitedNodeT],
+        predicate: _Predicate[_VisitedNodeT] | None = None,
+    ) -> None: ...  # pragma: no cover
 
 
 def safe_repr(obj: Any) -> str:
@@ -113,12 +127,12 @@ class AstroidManager:
         AstroidManager.brain["max_inferable_values"] = value
 
     @property
-    def register_transform(self):
+    def register_transform(self) -> _TransformRegistration:
         # This and unregister_transform below are exported for convenience
         return self._transform.register_transform
 
     @property
-    def unregister_transform(self):
+    def unregister_transform(self) -> _TransformRegistration:
         return self._transform.unregister_transform
 
     @property

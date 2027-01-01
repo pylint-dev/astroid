@@ -224,7 +224,9 @@ class Super(node_classes.NodeNG):
         if not found:
             raise AttributeInferenceError(target=self, attribute=name, context=context)
 
-    def getattr(self, name, context: InferenceContext | None = None):
+    def getattr(
+        self, name: str, context: InferenceContext | None = None
+    ) -> list[InferenceResult]:
         return list(self.igetattr(name, context=context))
 
 

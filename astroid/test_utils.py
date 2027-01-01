@@ -11,7 +11,7 @@ import functools
 import sys
 import warnings
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ParamSpec, TypeVar
 
 import pytest
 
@@ -19,6 +19,12 @@ from astroid import manager, nodes, transforms
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+
+
+_R = TypeVar("_R")
+
+
+_P = ParamSpec("_P")
 
 
 def require_version(minver: str = "0.0.0", maxver: str = "4.0.0") -> Callable:
@@ -34,7 +40,7 @@ def require_version(minver: str = "0.0.0", maxver: str = "4.0.0") -> Callable:
     min_version = parse(minver)
     max_version = parse(maxver)
 
-    def check_require_version(f):
+    def check_require_version(f: Callable[_P, _R]) -> Callable[_P, _R | None]:
         current: tuple[int, int, int] = sys.version_info[:3]
         if min_version < current <= max_version:
             return f
@@ -42,7 +48,7 @@ def require_version(minver: str = "0.0.0", maxver: str = "4.0.0") -> Callable:
         version: str = ".".join(str(v) for v in sys.version_info)
 
         @functools.wraps(f)
-        def new_f(*args, **kwargs):
+        def new_f(*args: _P.args, **kwargs: _P.kwargs) -> None:
             if current <= min_version:
                 pytest.skip(f"Needs Python > {minver}. Current version is {version}.")
             elif current > max_version:
