@@ -1,0 +1,4 @@
+Fixed inference of ``functools.partial(pickle.dump, protocol=...)`` by modeling
+the signature of the C implementation of ``pickle.dump``.
+
+Closes #925

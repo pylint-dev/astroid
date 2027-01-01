@@ -1789,6 +1789,32 @@ def test_infer_dict_from_keys_deduplicates() -> None:
 
 class TestFunctoolsPartial:
     @staticmethod
+    @pytest.mark.parametrize(
+        ("keyword", "value"), [("protocol", 0), ("fix_imports", False)]
+    )
+    def test_partial_pickle_dump(keyword: str, value: int | bool) -> None:
+        node, result = astroid.extract_node(f"""
+        import pickle
+        from functools import partial
+        from io import BytesIO
+        dump = partial(pickle.dump, {keyword}={value!r})
+        dump  #@
+        dump("data", BytesIO())  #@
+        """)
+
+        (inferred,) = node.inferred()
+        assert isinstance(inferred, objects.PartialFunction)
+        assert inferred.name == "dump"
+        assert set(inferred.filled_keywords) == {keyword}
+        bound_value = inferred.filled_keywords[keyword]
+        assert isinstance(bound_value, nodes.Const)
+        assert bound_value.value is value
+
+        (return_value,) = result.inferred()
+        assert isinstance(return_value, nodes.Const)
+        assert return_value.value is None
+
+    @staticmethod
     def test_infer_partial() -> None:
         ast_node = astroid.extract_node("""
         from functools import partial
