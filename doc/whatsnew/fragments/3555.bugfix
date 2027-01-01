@@ -1,0 +1,6 @@
+The attributes that a metaclass sets on its classes, for example with
+``cls.attribute = value`` in ``__init__``, are now found on the instances of these
+classes. The ones set in ``__new__`` are now also found on the classes themselves.
+
+Refs #3555
+Closes pylint-dev/pylint#3339
