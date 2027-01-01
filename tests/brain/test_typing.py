@@ -39,6 +39,70 @@ def test_infer_typevar_name_injection() -> None:
     assert inferred.bases == []
 
 
+def test_infer_newtype_call_returns_argument() -> None:
+    """Calling a ``typing.NewType`` returns the argument, whatever its type.
+
+    Regression test for:
+    https://github.com/pylint-dev/pylint/issues/2296
+    https://github.com/pylint-dev/pylint/issues/3162
+    https://github.com/pylint-dev/pylint/issues/4944
+    https://github.com/pylint-dev/pylint/issues/7474
+    """
+    ast_nodes = builder.extract_node("""
+    import typing
+    from typing import Dict, List, NewType
+
+    class A:
+        def __init__(self):
+            self.value = 5
+
+    NewList = NewType("NewList", List[int])
+    NewA = NewType("NewA", A)
+    NewTuple = NewType("NewTuple", tuple[float, float])
+    NewDict = NewType("NewDict", Dict[str, str])
+    UserId = typing.NewType("UserId", str)
+    AdminId = NewType("AdminId", UserId)
+
+    def fun() -> NewList:
+        data = [1, 2, 3]
+        return NewList(data)
+
+    fun() #@
+    NewA(A()).value #@
+    NewTuple((1.1, 2.2))[0] #@
+    NewDict({"a": "b"})["a"] #@
+    UserId("a") #@
+    UserId("b") #@
+    AdminId(UserId(UserId("nested"))) #@
+    """)
+    expected = ["[1, 2, 3]", "5", "1.1", "'b'", "'a'", "'b'", "'nested'"]
+    assert [
+        [inferred.as_string() for inferred in node.infer()] for node in ast_nodes
+    ] == [[value] for value in expected]
+
+
+def test_infer_newtype_call_does_not_invent_a_value() -> None:
+    """A ``NewType`` call says nothing more than what is known of its argument."""
+    several, unknown, missing = builder.extract_node("""
+    from typing import NewType
+    UserId = NewType("UserId", str)
+
+    def several(condition):
+        value = "a" if condition else "b"
+        return UserId(value)
+
+    def unknown(value):
+        return UserId(value)
+
+    several(condition) #@
+    unknown(undefined) #@
+    UserId() #@
+    """)
+    assert [inferred.value for inferred in several.infer()] == ["a", "b"]
+    assert unknown.inferred() == [util.Uninferable]
+    assert missing.inferred() == [util.Uninferable]
+
+
 @pytest.mark.skipif(not PY312_PLUS, reason="The type statement was added in 3.12")
 def test_type_alias_name_is_typealiastype() -> None:
     """The name bound by a ``type`` statement is a ``TypeAliasType``, not the value.

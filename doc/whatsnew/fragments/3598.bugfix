@@ -1,0 +1,10 @@
+Calling a ``typing.NewType`` is now inferred as the argument of the call, as it
+is at runtime, instead of an instance of an empty class. This fixes false
+positives in pylint for ``no-member``, ``not-an-iterable``,
+``unsubscriptable-object`` and similar messages.
+
+Refs #3598
+Closes pylint-dev/pylint#2296
+Closes pylint-dev/pylint#3162
+Closes pylint-dev/pylint#4944
+Closes pylint-dev/pylint#7474

@@ -49,3 +49,12 @@ class TestTypingExtensions:
         """)
         for attr in ("__required_keys__", "__optional_keys__"):
             assert cls.getattr(attr), f"{cls.name}.{attr} not found"
+
+    @staticmethod
+    def test_typing_extensions_newtype_call() -> None:
+        node = builder.extract_node("""
+        from typing_extensions import NewType
+        UserId = NewType('UserId', str)
+        UserId('a') #@
+        """)
+        assert [inferred.value for inferred in node.infer()] == ["a"]
