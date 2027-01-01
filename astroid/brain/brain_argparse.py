@@ -33,7 +33,7 @@ def infer_namespace(node, context: InferenceContext | None = None):
     return iter((class_node.instantiate_class(),))
 
 
-def _looks_like_namespace(node) -> bool:
+def _looks_like_namespace(node: nodes.Call) -> bool:
     func = node.func
     if isinstance(func, nodes.Attribute):
         return (

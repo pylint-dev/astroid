@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import textwrap
 import typing
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import partial
-from typing import Final
+from typing import Concatenate, Final, ParamSpec
 
 from astroid import context, nodes
 from astroid.brain.helpers import register_module_extender
@@ -24,6 +24,10 @@ from astroid.exceptions import (
 )
 from astroid.inference_tip import inference_tip
 from astroid.manager import AstroidManager
+from astroid.typing import InferenceResult
+
+_P = ParamSpec("_P")
+
 
 TYPING_TYPEVARS = {"TypeVar", "NewType"}
 TYPING_TYPEVARS_QUALIFIED: Final = {
@@ -98,7 +102,7 @@ def __class_getitem__(cls, item):
 """
 
 
-def looks_like_typing_typevar_or_newtype(node) -> bool:
+def looks_like_typing_typevar_or_newtype(node: nodes.Call) -> bool:
     func = node.func
     if isinstance(func, nodes.Attribute):
         return func.attrname in TYPING_TYPEVARS
@@ -137,7 +141,7 @@ def infer_typing_typevar_or_newtype(
     return node.infer(context=context_itton)
 
 
-def _looks_like_typing_subscript(node) -> bool:
+def _looks_like_typing_subscript(node: nodes.NodeNG) -> bool:
     """Try to figure out if a Subscript node *might* be a typing-related subscript."""
     if isinstance(node, nodes.Name):
         return node.name in TYPING_MEMBERS
@@ -268,7 +272,12 @@ def _looks_like_typing_alias(node: nodes.Call) -> bool:
 def _forbid_class_getitem_access(node: nodes.ClassDef) -> None:
     """Disable the access to __class_getitem__ method for the node in parameters."""
 
-    def full_raiser(origin_func, attr, *args, **kwargs):
+    def full_raiser(
+        origin_func: Callable[Concatenate[str, _P], list[InferenceResult]],
+        attr: str,
+        *args: _P.args,
+        **kwargs: _P.kwargs,
+    ) -> list[InferenceResult]:
         """
         Raises an AttributeInferenceError in case of access to __class_getitem__ method.
         Otherwise, just call origin_func.
@@ -442,7 +451,7 @@ def infer_typing_cast(
     return node.args[1].infer(context=ctx)
 
 
-def _typing_transform():
+def _typing_transform() -> nodes.Module:
     code = textwrap.dedent("""
     class Generic:
         __slots__ = ()

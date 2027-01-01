@@ -158,7 +158,9 @@ def clean_duplicates_mro(
     return sequences
 
 
-def function_to_method(n, klass):
+def function_to_method(
+    n: InferenceResult, klass: SuccessfulInferenceResult
+) -> InferenceResult:
     if isinstance(n, FunctionDef):
         if n.type == "classmethod":
             return bases.BoundMethod(n, klass)
@@ -585,7 +587,7 @@ class Module(LocalsDictNodeNG):
         """
         return True
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield from self.body
 
     def frame(self, *, future: Literal[None, True] = None) -> Self:
@@ -603,7 +605,7 @@ class Module(LocalsDictNodeNG):
 
 
 class __SyntheticRoot(Module):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__("__astroid_synthetic", pure_python=False)
 
 
@@ -660,7 +662,7 @@ class GeneratorExp(ComprehensionScope):
         """
         return True
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.elt
 
         yield from self.generators
@@ -721,7 +723,7 @@ class DictComp(ComprehensionScope):
         """
         return util.Uninferable
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.key
         yield self.value
 
@@ -780,7 +782,7 @@ class SetComp(ComprehensionScope):
         """
         return util.Uninferable
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.elt
 
         yield from self.generators
@@ -825,7 +827,7 @@ class ListComp(ComprehensionScope):
             parent=parent,
         )
 
-    def postinit(self, elt: NodeNG, generators: list[nodes.Comprehension]):
+    def postinit(self, elt: NodeNG, generators: list[nodes.Comprehension]) -> None:
         self.elt = elt
         self.generators = generators
 
@@ -839,13 +841,13 @@ class ListComp(ComprehensionScope):
         """
         return util.Uninferable
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.elt
 
         yield from self.generators
 
 
-def _infer_decorator_callchain(node):
+def _infer_decorator_callchain(node: InferenceResult) -> str | None:
     """Detect decorator call chaining and see if the end result is a
     static or a classmethod.
     """
@@ -1030,7 +1032,7 @@ class Lambda(_base_nodes.FilterStmtsBaseNode, LocalsDictNodeNG):
         """
         return True
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.args
         yield self.body
 
@@ -1061,7 +1063,7 @@ class Lambda(_base_nodes.FilterStmtsBaseNode, LocalsDictNodeNG):
     def _infer(self, context: InferenceContext | None = None) -> Generator[Lambda]:
         yield self
 
-    def _get_yield_nodes_skip_functions(self):
+    def _get_yield_nodes_skip_functions(self) -> Iterator[nodes.Yield]:
         """A Lambda node can contain a Yield node in the body."""
         yield from self.body._get_yield_nodes_skip_functions()
 
@@ -1461,7 +1463,9 @@ class FunctionDef(
         """
         return self.type in {"method", "classmethod"}
 
-    def is_abstract(self, pass_is_abstract=True, any_raise_is_abstract=False) -> bool:
+    def is_abstract(
+        self, pass_is_abstract: bool = True, any_raise_is_abstract: bool = False
+    ) -> bool:
         """Check if the method is abstract.
 
         A method is considered abstract if any of the following is true:
@@ -1796,6 +1800,26 @@ def _class_type(
     # XXX we have to store ancestors in case we have an ancestor loop
     if klass._type is not None:
         return klass._type
+    if klass in _CLASS_TYPE_IN_PROGRESS:
+        # Inferring the bases of the class led back to its own type, for
+        # example through ``cls`` in one of its methods. Answer without
+        # caching, instead of recursing until the stack runs out.
+        return "class"
+    _CLASS_TYPE_IN_PROGRESS.add(klass)
+    try:
+        return _compute_class_type(klass, ancestors, context)
+    finally:
+        _CLASS_TYPE_IN_PROGRESS.discard(klass)
+
+
+_CLASS_TYPE_IN_PROGRESS: set[ClassDef] = set()
+
+
+def _compute_class_type(
+    klass: ClassDef,
+    ancestors: set[str] | None,
+    context: InferenceContext | None,
+) -> Literal["class", "exception", "metaclass"]:
     if _is_metaclass(klass, context=context):
         klass._type = "metaclass"
     elif klass.name.endswith("Exception"):
@@ -2590,7 +2614,7 @@ class ClassDef(
         :returns: Whether the class has a custom __getattr__ or __getattribute__.
         """
 
-        def _valid_getattr(node):
+        def _valid_getattr(node: InferenceResult) -> bool:
             root = node.root()
             # An uninferable __getattr__ has an Uninferable root.
             return (
@@ -2766,7 +2790,9 @@ class ClassDef(
     def has_metaclass_hack(self) -> bool:
         return self._metaclass_hack
 
-    def _islots(self):
+    def _islots(
+        self,
+    ) -> Generator[node_classes.Const, None, Sequence[InferenceResult] | None]:
         """Return an iterator with the inferred slots."""
         if "__slots__" not in self.locals:
             return None
@@ -2878,7 +2904,7 @@ class ClassDef(
 
         return sorted(set(slots), key=lambda item: item.value)
 
-    def slots(self):
+    def slots(self) -> list[node_classes.Const] | None:
         return self._all_slots
 
     def _inferred_bases(

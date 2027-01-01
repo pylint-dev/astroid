@@ -24,14 +24,20 @@ Sigmasks IntEnums are just dummy integer values, and do not correspond to the
 actual standard signal numbers - which may vary depending on the system.
 """
 
+from __future__ import annotations
+
 import sys
+from typing import TYPE_CHECKING
 
 from astroid.brain.helpers import register_module_extender
 from astroid.builder import parse
 from astroid.manager import AstroidManager
 
+if TYPE_CHECKING:
+    from astroid import nodes
 
-def _signals_enums_transform():
+
+def _signals_enums_transform() -> nodes.Module:
     """Generates the AST for 'Signals', 'Handlers' and 'Sigmasks' IntEnums."""
     return parse(_signals_enum() + _handlers_enum() + _sigmasks_enum())
 

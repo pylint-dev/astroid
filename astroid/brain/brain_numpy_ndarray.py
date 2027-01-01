@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from functools import cache
+from typing import TYPE_CHECKING
 
 from astroid import nodes
 from astroid.brain.brain_numpy_utils import (
@@ -18,8 +19,15 @@ from astroid.context import InferenceContext
 from astroid.inference_tip import inference_tip
 from astroid.manager import AstroidManager
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
-def infer_numpy_ndarray(node, context: InferenceContext | None = None):
+    from astroid.typing import InferenceResult
+
+
+def infer_numpy_ndarray(
+    node: nodes.Attribute, context: InferenceContext | None = None
+) -> Iterator[InferenceResult]:
     return _numpy_ndarray_class().infer(context=context)
 
 

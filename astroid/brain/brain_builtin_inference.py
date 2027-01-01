@@ -9,7 +9,7 @@ from __future__ import annotations
 import itertools
 from collections.abc import Callable, Iterable, Iterator
 from functools import lru_cache, partial
-from typing import NoReturn, cast
+from typing import TYPE_CHECKING, NoReturn, cast
 
 from astroid import arguments, helpers, nodes, objects, util
 from astroid.bases import Instance
@@ -30,6 +30,9 @@ from astroid.typing import (
     InferenceResult,
     SuccessfulInferenceResult,
 )
+
+if TYPE_CHECKING:
+    import string
 
 ContainerObjects = (
     objects.FrozenSet | objects.DictItems | objects.DictKeys | objects.DictValues
@@ -52,7 +55,7 @@ _MAX_INFERABLE_STR_LEN = int(1e8)
 
 
 @lru_cache(maxsize=1)
-def _get_bounded_formatter_cls():
+def _get_bounded_formatter_cls() -> type[string.Formatter]:
     """Build the formatter class lazily: importing ``string`` is costly at import time."""
     import string  # pylint: disable=import-outside-toplevel
 
@@ -229,7 +232,7 @@ def _use_default() -> NoReturn:  # pragma: no cover
     raise UseInferenceDefault()
 
 
-def _extend_string_class(class_node, code, rvalue):
+def _extend_string_class(class_node: nodes.ClassDef, code: str, rvalue: str) -> None:
     """Function to extend builtin str/unicode class."""
     code = code.format(rvalue=rvalue)
     fake = AstroidBuilder(AstroidManager()).string_build(code)["whatever"]
@@ -249,7 +252,7 @@ def _extend_builtins(class_transforms):
         transform(builtin_ast[class_name])
 
 
-def on_bootstrap():
+def on_bootstrap() -> None:
     """Called by astroid_bootstrapping()."""
     _extend_builtins(
         {
@@ -844,7 +847,7 @@ def _infer_object__new__decorator(
     return iter((node.instantiate_class(),))
 
 
-def _infer_object__new__decorator_check(node) -> bool:
+def _infer_object__new__decorator_check(node: nodes.ClassDef) -> bool:
     """Predicate before inference_tip.
 
     Check if the given ClassDef has an @object.__new__ decorator

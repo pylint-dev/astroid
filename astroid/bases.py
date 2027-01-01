@@ -476,7 +476,9 @@ class UnboundMethod(Proxy):
     def is_bound(self) -> bool:
         return False
 
-    def getattr(self, name: str, context: InferenceContext | None = None):
+    def getattr(
+        self, name: str, context: InferenceContext | None = None
+    ) -> list[InferenceResult]:
         if name in self.special_attributes:
             special_attr = self.special_attributes.lookup(name)
             if not isinstance(special_attr, nodes.Unknown):

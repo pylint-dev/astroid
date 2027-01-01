@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from astroid import nodes
 
 if TYPE_CHECKING:
-    from astroid import objects
+    from astroid import objects, util
 
 # pylint: disable=unused-argument
 
@@ -767,7 +767,7 @@ class AsStringVisitor:
     def visit_super(self, node: objects.Super) -> str:
         return node.parent.accept(self)
 
-    def visit_uninferable(self, node) -> str:
+    def visit_uninferable(self, node: util.UninferableBase) -> str:
         return str(node)
 
     def visit_property(self, node: objects.Property) -> str:

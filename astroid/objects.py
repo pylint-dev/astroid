@@ -37,7 +37,7 @@ class FrozenSet(node_classes.BaseContainer):
     def pytype(self) -> Literal["builtins.frozenset"]:
         return "builtins.frozenset"
 
-    def _infer(self, context: InferenceContext | None = None):
+    def _infer(self, context: InferenceContext | None = None) -> Generator[Self]:
         yield self
 
     @cached_property
@@ -82,10 +82,10 @@ class Super(node_classes.NodeNG):
             end_col_offset=scope.end_col_offset,
         )
 
-    def _infer(self, context: InferenceContext | None = None):
+    def _infer(self, context: InferenceContext | None = None) -> Generator[Self]:
         yield self
 
-    def super_mro(self):
+    def super_mro(self) -> list[scoped_nodes.ClassDef]:
         """Get the MRO which will be used to lookup attributes in this super."""
         if not isinstance(self.mro_pointer, scoped_nodes.ClassDef):
             raise SuperError(
@@ -224,7 +224,9 @@ class Super(node_classes.NodeNG):
         if not found:
             raise AttributeInferenceError(target=self, attribute=name, context=context)
 
-    def getattr(self, name, context: InferenceContext | None = None):
+    def getattr(
+        self, name: str, context: InferenceContext | None = None
+    ) -> list[InferenceResult]:
         return list(self.igetattr(name, context=context))
 
 

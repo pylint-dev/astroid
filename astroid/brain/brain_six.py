@@ -4,7 +4,10 @@
 
 """Astroid hooks for six module."""
 
+from __future__ import annotations
+
 from textwrap import dedent
+from typing import TYPE_CHECKING
 
 from astroid import nodes
 from astroid.brain.helpers import register_module_extender
@@ -16,15 +19,20 @@ from astroid.exceptions import (
 )
 from astroid.manager import AstroidManager
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
 SIX_ADD_METACLASS = "six.add_metaclass"
 SIX_WITH_METACLASS = "six.with_metaclass"
 
 
-def default_predicate(line):
+def default_predicate(line: str) -> str:
     return line.strip()
 
 
-def _indent(text, prefix, predicate=default_predicate) -> str:
+def _indent(
+    text: str, prefix: str, predicate: Callable[[str], object] = default_predicate
+) -> str:
     """Adds 'prefix' to the beginning of selected lines in 'text'.
 
     If 'predicate' is provided, 'prefix' will only be added to the lines
@@ -33,7 +41,7 @@ def _indent(text, prefix, predicate=default_predicate) -> str:
     consist solely of whitespace characters.
     """
 
-    def prefixed_lines():
+    def prefixed_lines() -> Iterator[str]:
         for line in text.splitlines(True):
             yield prefix + line if predicate(line) else line
 
@@ -106,7 +114,7 @@ import urllib.error as urllib_error
 """
 
 
-def six_moves_transform():
+def six_moves_transform() -> nodes.Module:
     code = dedent("""
     class Moves(object):
     {}
@@ -150,7 +158,7 @@ def _six_fail_hook(modname: str) -> nodes.Module:
     return module
 
 
-def _looks_like_decorated_with_six_add_metaclass(node) -> bool:
+def _looks_like_decorated_with_six_add_metaclass(node: nodes.ClassDef) -> bool:
     if not node.decorators:
         return False
 
@@ -189,7 +197,7 @@ def transform_six_add_metaclass(node):  # pylint: disable=inconsistent-return-st
     return
 
 
-def _looks_like_nested_from_six_with_metaclass(node) -> bool:
+def _looks_like_nested_from_six_with_metaclass(node: nodes.ClassDef) -> bool:
     if len(node.bases) != 1:
         return False
     base = node.bases[0]
