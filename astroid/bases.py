@@ -12,7 +12,7 @@ import collections
 import collections.abc
 import copy
 from collections.abc import Iterable, Iterator
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 from astroid import decorators, nodes
 from astroid.context import (
@@ -750,6 +750,17 @@ class Generator(BaseInstance):
 
     def infer_yield_types(self) -> Iterator[InferenceResult]:
         yield from self.parent.infer_yield_result(self._call_context)
+
+    def getitem(
+        self, index: SuccessfulInferenceResult, context: InferenceContext | None = None
+    ) -> NoReturn:
+        """Reject subscripting an instance without consulting its class."""
+        raise AstroidTypeError(
+            "Cannot subscript {generator!r} with {item!r}.",
+            generator=self,
+            item=index,
+            context=context,
+        )
 
     def callable(self) -> Literal[False]:
         return False

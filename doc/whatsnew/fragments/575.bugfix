@@ -1,0 +1,6 @@
+Astroid reports an inference error when code subscripts a generator instance.
+Unpacking a generator with an unknown yielded value now infers
+``Uninferable`` for that value.
+
+Refs #575
+Refs pylint-dev/pylint#10080
