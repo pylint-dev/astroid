@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 class UninferableBase:
     """Special inference object, which is returned when inference fails.
 
-    This is meant to be used as a singleton. Use astroid.util.Uninferable to access it.
+    Use astroid.util.Uninferable when neither the value nor its type is known.
     """
 
     def __repr__(self) -> Literal["Uninferable"]:
@@ -50,6 +50,18 @@ class UninferableBase:
 
     def accept(self, visitor: AsStringVisitor) -> str:
         return visitor.visit_uninferable(self)
+
+
+class TypedUninferable(UninferableBase):
+    """An unknown value with a known class."""
+
+    def __init__(self, inferred_type: nodes.ClassDef) -> None:
+        self.inferred_type = inferred_type
+
+    def __getattribute__(self, name: str) -> Any:
+        if name == "inferred_type":
+            return object.__getattribute__(self, name)
+        return super().__getattribute__(name)
 
 
 Uninferable: Final = UninferableBase()
