@@ -7,6 +7,9 @@
 Since NumPy 2.4, ``finfo._init`` lets ``_populate_finfo_constants``, written in
 C, set most of the machine limits of a ``finfo`` instance, so the class source
 no longer assigns ``eps``, ``max`` and the other constants.
+
+Before NumPy 2.4, ``finfo._init`` sets some of them, and others that are cached
+properties since, with ``setattr`` in a loop, which astroid does not follow.
 """
 
 from typing import cast
@@ -15,15 +18,21 @@ from astroid import nodes
 from astroid.manager import AstroidManager
 from astroid.typing import TransformFn
 
-# The public attributes that ``_populate_finfo_constants`` sets.
+# The public attributes that ``_populate_finfo_constants`` sets since NumPy 2.4, or
+# that ``finfo._init`` sets with ``setattr`` before.
 FINFO_CONSTANTS = (
     "eps",
+    "epsneg",
+    "iexp",
+    "machep",
     "max",
     "maxexp",
     "min",
     "minexp",
+    "negep",
     "nmant",
     "precision",
+    "resolution",
     "smallest_normal",
     "smallest_subnormal",
 )
