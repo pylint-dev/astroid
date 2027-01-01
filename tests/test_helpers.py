@@ -9,7 +9,7 @@ import pytest
 
 from astroid import builder, helpers, manager, nodes, raw_building, util
 from astroid.builder import AstroidBuilder
-from astroid.const import IS_PYPY, PY312_PLUS
+from astroid.const import IS_PYPY, PY312_PLUS, PY314_PLUS
 from astroid.exceptions import InferenceError, _NonDeducibleTypeHierarchy
 
 
@@ -349,7 +349,10 @@ def test_object_type_pep695_type_params() -> None:
         value: _T | None = None  #@
         return var
     """).annotation
-    assert helpers.object_type(binop) is util.Uninferable
+    assert helpers.object_type(binop.left) is util.Uninferable
+    # ``_T | None`` itself is a union, whose type can be determined.
+    # Python 3.14 made ``types.UnionType`` an alias of ``typing.Union``.
+    assert helpers.object_type(binop).name == ("Union" if PY314_PLUS else "UnionType")
 
     for code in (
         "type Alias[*Ts] = tuple[*Ts]",
