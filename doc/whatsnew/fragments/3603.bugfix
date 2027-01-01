@@ -1,0 +1,5 @@
+Infer calls to ``numba.prange`` as ranges so that iterating over them no longer
+triggers a false ``not-an-iterable`` warning.
+
+Refs #3603
+Closes pylint-dev/pylint#2910
