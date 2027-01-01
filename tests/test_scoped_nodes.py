@@ -181,6 +181,45 @@ class ModuleNodeTest(ModuleLoader, unittest.TestCase):
         # test del statement not returned by getattr
         self.assertEqual(len(astroid.getattr("appli")), 2, astroid.getattr("appli"))
 
+    def test_getattr_submodule_named_like_except_handler(self) -> None:
+        """The name bound by an except handler does not hide a submodule."""
+        package = builder.parse(
+            """
+            try:
+                pass
+            except ValueError as module:
+                pass
+            except TypeError as module:
+                pass
+            """,
+            "data",
+            "data/__init__.py",
+        )
+        (submodule,) = package.getattr("module")
+        self.assertIsInstance(submodule, nodes.Module)
+        self.assertEqual(submodule.name, "data.module")
+        self.assertEqual(list(package.igetattr("module")), [submodule])
+
+    def test_getattr_except_handler_name_kept(self) -> None:
+        """Only a name that no other statement binds gives way to a submodule."""
+        code = """
+            try:
+                pass
+            except ValueError as missing:
+                pass
+            except TypeError as module:
+                module = 1
+            except KeyError:
+                from os import path as module2
+            """
+        package = builder.parse(code, "data", "data/__init__.py")
+        for name in ("missing", "module", "module2"):
+            with self.subTest(name=name):
+                self.assertEqual(package.getattr(name), package.locals[name])
+        # A plain module has no submodule
+        module = builder.parse(code, "data", "data.py")
+        self.assertEqual(module.getattr("missing"), module.locals["missing"])
+
     def test_relative_to_absolute_name(self) -> None:
         # package
         mod = nodes.Module("very.multi.package", package=True)
