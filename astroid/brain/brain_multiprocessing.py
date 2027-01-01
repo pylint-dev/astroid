@@ -2,6 +2,10 @@
 # For details: https://github.com/pylint-dev/astroid/blob/main/LICENSE
 # Copyright (c) https://github.com/pylint-dev/astroid/blob/main/CONTRIBUTORS.txt
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from astroid.bases import BoundMethod
 from astroid.brain.helpers import register_module_extender
 from astroid.builder import parse
@@ -10,8 +14,11 @@ from astroid.manager import AstroidManager
 from astroid.nodes.scoped_nodes import FunctionDef
 from astroid.util import UninferableBase
 
+if TYPE_CHECKING:
+    from astroid import nodes
 
-def _multiprocessing_transform():
+
+def _multiprocessing_transform() -> nodes.Module:
     module = parse("""
     from multiprocessing.managers import SyncManager
     def Manager():
@@ -48,7 +55,7 @@ def _multiprocessing_transform():
     return module
 
 
-def _multiprocessing_managers_transform():
+def _multiprocessing_managers_transform() -> nodes.Module:
     return parse("""
     import array
     import threading

@@ -208,7 +208,9 @@ def class_or_tuple_to_container(
     return class_container
 
 
-def has_known_bases(klass, context: InferenceContext | None = None) -> bool:
+def has_known_bases(
+    klass: InferenceResult | None, context: InferenceContext | None = None
+) -> bool:
     """Return whether all base classes of a class could be inferred."""
     if not isinstance(klass, scoped_nodes.ClassDef):
         # Not a class, so it has no bases at all. This happens for the type of a
@@ -244,12 +246,12 @@ def _type_check(type1, type2) -> bool:
         raise _NonDeducibleTypeHierarchy from e
 
 
-def is_subtype(type1, type2) -> bool:
+def is_subtype(type1: InferenceResult | None, type2: InferenceResult | None) -> bool:
     """Check if *type1* is a subtype of *type2*."""
     return _type_check(type1=type2, type2=type1)
 
 
-def is_supertype(type1, type2) -> bool:
+def is_supertype(type1: InferenceResult | None, type2: InferenceResult | None) -> bool:
     """Check if *type2* is a supertype of *type1*."""
     return _type_check(type1, type2)
 

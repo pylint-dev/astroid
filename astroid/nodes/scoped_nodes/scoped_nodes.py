@@ -158,7 +158,9 @@ def clean_duplicates_mro(
     return sequences
 
 
-def function_to_method(n, klass):
+def function_to_method(
+    n: InferenceResult, klass: SuccessfulInferenceResult
+) -> InferenceResult:
     if isinstance(n, FunctionDef):
         if n.type == "classmethod":
             return bases.BoundMethod(n, klass)
@@ -845,7 +847,7 @@ class ListComp(ComprehensionScope):
         yield from self.generators
 
 
-def _infer_decorator_callchain(node):
+def _infer_decorator_callchain(node: InferenceResult) -> str | None:
     """Detect decorator call chaining and see if the end result is a
     static or a classmethod.
     """
@@ -1061,7 +1063,7 @@ class Lambda(_base_nodes.FilterStmtsBaseNode, LocalsDictNodeNG):
     def _infer(self, context: InferenceContext | None = None) -> Generator[Lambda]:
         yield self
 
-    def _get_yield_nodes_skip_functions(self):
+    def _get_yield_nodes_skip_functions(self) -> Iterator[nodes.Yield]:
         """A Lambda node can contain a Yield node in the body."""
         yield from self.body._get_yield_nodes_skip_functions()
 
@@ -1461,7 +1463,9 @@ class FunctionDef(
         """
         return self.type in {"method", "classmethod"}
 
-    def is_abstract(self, pass_is_abstract=True, any_raise_is_abstract=False) -> bool:
+    def is_abstract(
+        self, pass_is_abstract: bool = True, any_raise_is_abstract: bool = False
+    ) -> bool:
         """Check if the method is abstract.
 
         A method is considered abstract if any of the following is true:
@@ -2590,7 +2594,7 @@ class ClassDef(
         :returns: Whether the class has a custom __getattr__ or __getattribute__.
         """
 
-        def _valid_getattr(node):
+        def _valid_getattr(node: InferenceResult) -> bool:
             root = node.root()
             # An uninferable __getattr__ has an Uninferable root.
             return (
@@ -2766,7 +2770,9 @@ class ClassDef(
     def has_metaclass_hack(self) -> bool:
         return self._metaclass_hack
 
-    def _islots(self):
+    def _islots(
+        self,
+    ) -> Generator[node_classes.Const, None, Sequence[InferenceResult] | None]:
         """Return an iterator with the inferred slots."""
         if "__slots__" not in self.locals:
             return None
@@ -2878,7 +2884,7 @@ class ClassDef(
 
         return sorted(set(slots), key=lambda item: item.value)
 
-    def slots(self):
+    def slots(self) -> list[node_classes.Const] | None:
         return self._all_slots
 
     def _inferred_bases(

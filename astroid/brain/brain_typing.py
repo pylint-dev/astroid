@@ -98,7 +98,7 @@ def __class_getitem__(cls, item):
 """
 
 
-def looks_like_typing_typevar_or_newtype(node) -> bool:
+def looks_like_typing_typevar_or_newtype(node: nodes.Call) -> bool:
     func = node.func
     if isinstance(func, nodes.Attribute):
         return func.attrname in TYPING_TYPEVARS
@@ -137,7 +137,7 @@ def infer_typing_typevar_or_newtype(
     return node.infer(context=context_itton)
 
 
-def _looks_like_typing_subscript(node) -> bool:
+def _looks_like_typing_subscript(node: nodes.NodeNG) -> bool:
     """Try to figure out if a Subscript node *might* be a typing-related subscript."""
     if isinstance(node, nodes.Name):
         return node.name in TYPING_MEMBERS
@@ -442,7 +442,7 @@ def infer_typing_cast(
     return node.args[1].infer(context=ctx)
 
 
-def _typing_transform():
+def _typing_transform() -> nodes.Module:
     code = textwrap.dedent("""
     class Generic:
         __slots__ = ()

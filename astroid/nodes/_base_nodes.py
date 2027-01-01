@@ -42,6 +42,7 @@ if TYPE_CHECKING:
         ],
         list[partial[Generator[InferenceResult]]],
     ]
+    from typing import Self
 
 
 class Statement(NodeNG):
@@ -95,7 +96,7 @@ class FilterStmtsBaseNode(NodeNG):
             return [node], True
         return _stmts, False
 
-    def assign_type(self):
+    def assign_type(self) -> Self:
         return self
 
 
@@ -203,21 +204,21 @@ class MultiLineBlockNode(NodeNG):
         # own, which costs far more than looking up these few fields again.
         return tuple(getattr(self, field) for field in self._multi_line_block_fields)
 
-    def _get_return_nodes_skip_functions(self):
+    def _get_return_nodes_skip_functions(self) -> Iterator[nodes.Return]:
         for block in self._multi_line_blocks:
             for child_node in block:
                 if child_node.is_function:
                     continue
                 yield from child_node._get_return_nodes_skip_functions()
 
-    def _get_yield_nodes_skip_functions(self):
+    def _get_yield_nodes_skip_functions(self) -> Iterator[nodes.Yield]:
         for block in self._multi_line_blocks:
             for child_node in block:
                 if child_node.is_function:
                     continue
                 yield from child_node._get_yield_nodes_skip_functions()
 
-    def _get_yield_nodes_skip_lambdas(self):
+    def _get_yield_nodes_skip_lambdas(self) -> Iterator[nodes.Yield]:
         for block in self._multi_line_blocks:
             for child_node in block:
                 if child_node.is_lambda:
@@ -240,7 +241,7 @@ class MultiLineWithElseBlockNode(MultiLineBlockNode):
     """The contents of the ``else`` block."""
 
     @cached_property
-    def blockstart_tolineno(self):
+    def blockstart_tolineno(self) -> int | None:
         return self.lineno
 
     def block_range(self, lineno: int) -> tuple[int, int]:
@@ -313,11 +314,11 @@ class LookupMixIn(NodeNG):
         return bases._infer_stmts(stmts, context, frame)
 
 
-def _reflected_name(name) -> str:
+def _reflected_name(name: str) -> str:
     return "__r" + name[2:]
 
 
-def _augmented_name(name) -> str:
+def _augmented_name(name: str) -> str:
     return "__i" + name[2:]
 
 
@@ -365,7 +366,7 @@ class OperatorNode(NodeNG):
                 yield result
 
     @staticmethod
-    def _is_not_implemented(const) -> bool:
+    def _is_not_implemented(const: InferenceResult) -> bool:
         """Check if the given const node is NotImplemented."""
         return isinstance(const, nodes.Const) and const.value is NotImplemented
 

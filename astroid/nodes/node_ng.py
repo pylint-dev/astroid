@@ -533,7 +533,7 @@ class NodeNG:
     def _get_assign_nodes(self) -> Iterator[nodes.Assign]:
         yield from ()
 
-    def _get_name_nodes(self):
+    def _get_name_nodes(self) -> Iterator[nodes.Name]:
         for child_node in self.get_children():
             yield from child_node._get_name_nodes()
 
@@ -594,7 +594,7 @@ class NodeNG:
         """
         return False
 
-    def eq(self, value) -> bool:
+    def eq(self, value: object) -> bool:
         return False
 
     def as_string(self) -> str:
@@ -636,7 +636,13 @@ class NodeNG:
         import pprint  # pylint: disable=import-outside-toplevel
 
         @_singledispatch
-        def _repr_tree(node, result, done, cur_indent="", depth=1):
+        def _repr_tree(
+            node: object,
+            result: list[str],
+            done: set[NodeNG],
+            cur_indent: str = "",
+            depth: int = 1,
+        ) -> bool:
             """Outputs a representation of a non-tuple/list, non-node that's
             contained within an AST, including strings.
             """
@@ -650,7 +656,13 @@ class NodeNG:
         # pylint: disable=unused-variable,useless-suppression; doesn't understand singledispatch
         @_repr_tree.register(tuple)
         @_repr_tree.register(list)
-        def _repr_seq(node, result, done, cur_indent="", depth=1):
+        def _repr_seq(
+            node: Sequence[object],
+            result: list[str],
+            done: set[NodeNG],
+            cur_indent: str = "",
+            depth: int = 1,
+        ) -> bool:
             """Outputs a representation of a sequence that's contained within an
             AST.
             """
@@ -682,7 +694,13 @@ class NodeNG:
 
         # pylint: disable=unused-variable,useless-suppression; doesn't understand singledispatch
         @_repr_tree.register(NodeNG)
-        def _repr_node(node, result, done, cur_indent="", depth=1):
+        def _repr_node(
+            node: NodeNG,
+            result: list[str],
+            done: set[NodeNG],
+            cur_indent: str = "",
+            depth: int = 1,
+        ) -> bool:
             """Outputs a strings representation of an astroid node."""
             if node in done:
                 result.append(

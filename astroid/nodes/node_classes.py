@@ -47,12 +47,14 @@ from astroid.typing import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from astroid import nodes
     from astroid.nodes import LocalsDictNodeNG
     from astroid.nodes.node_ng import FrameType
 
 
-def _is_const(value) -> bool:
+def _is_const(value: object) -> bool:
     return isinstance(value, tuple(CONST_CLS))
 
 
@@ -554,7 +556,7 @@ class Name(_base_nodes.LookupMixIn, _base_nodes.NoChildrenNode):
             parent=parent,
         )
 
-    def _get_name_nodes(self):
+    def _get_name_nodes(self) -> Iterator[Name]:
         yield self
 
         for child_node in self.get_children():
@@ -1029,7 +1031,9 @@ class Arguments(
         return _arguments_infer_argname(self, context.lookupname, context)
 
 
-def _find_arg(argname, args):
+def _find_arg(
+    argname: str, args: Sequence[AssignName]
+) -> tuple[int | None, AssignName | None]:
     for i, arg in enumerate(args):
         if arg.name == argname:
             return i, arg
@@ -1257,10 +1261,10 @@ class Assign(_base_nodes.AssignTypeNode, _base_nodes.Statement):
         yield self
         yield from self.value._get_assign_nodes()
 
-    def _get_yield_nodes_skip_functions(self):
+    def _get_yield_nodes_skip_functions(self) -> Iterator[nodes.Yield]:
         yield from self.value._get_yield_nodes_skip_functions()
 
-    def _get_yield_nodes_skip_lambdas(self):
+    def _get_yield_nodes_skip_lambdas(self) -> Iterator[nodes.Yield]:
         yield from self.value._get_yield_nodes_skip_lambdas()
 
 
@@ -1395,12 +1399,12 @@ class AugAssign(
         yield self.target
         yield self.value
 
-    def _get_yield_nodes_skip_functions(self):
+    def _get_yield_nodes_skip_functions(self) -> Iterator[nodes.Yield]:
         """An AugAssign node can contain a Yield node in the value"""
         yield from self.value._get_yield_nodes_skip_functions()
         yield from super()._get_yield_nodes_skip_functions()
 
-    def _get_yield_nodes_skip_lambdas(self):
+    def _get_yield_nodes_skip_lambdas(self) -> Iterator[nodes.Yield]:
         """An AugAssign node can contain a Yield node in the value"""
         yield from self.value._get_yield_nodes_skip_lambdas()
         yield from super()._get_yield_nodes_skip_lambdas()
@@ -2544,11 +2548,11 @@ class Expr(_base_nodes.Statement):
     def get_children(self):
         yield self.value
 
-    def _get_yield_nodes_skip_functions(self):
+    def _get_yield_nodes_skip_functions(self) -> Iterator[nodes.Yield]:
         if not self.value.is_function:
             yield from self.value._get_yield_nodes_skip_functions()
 
-    def _get_yield_nodes_skip_lambdas(self):
+    def _get_yield_nodes_skip_lambdas(self) -> Iterator[nodes.Yield]:
         if not self.value.is_lambda:
             yield from self.value._get_yield_nodes_skip_lambdas()
 
@@ -3041,12 +3045,12 @@ class If(_base_nodes.MultiLineWithElseBlockNode, _base_nodes.Statement):
     def has_elif_block(self) -> bool:
         return len(self.orelse) == 1 and isinstance(self.orelse[0], If)
 
-    def _get_yield_nodes_skip_functions(self):
+    def _get_yield_nodes_skip_functions(self) -> Iterator[nodes.Yield]:
         """An If node can contain a Yield node in the test"""
         yield from self.test._get_yield_nodes_skip_functions()
         yield from super()._get_yield_nodes_skip_functions()
 
-    def _get_yield_nodes_skip_lambdas(self):
+    def _get_yield_nodes_skip_lambdas(self) -> Iterator[nodes.Yield]:
         """An If node can contain a Yield node in the test"""
         yield from self.test._get_yield_nodes_skip_lambdas()
         yield from super()._get_yield_nodes_skip_lambdas()
@@ -3515,7 +3519,7 @@ class Return(_base_nodes.Statement):
     def is_tuple_return(self) -> bool:
         return isinstance(self.value, Tuple)
 
-    def _get_return_nodes_skip_functions(self):
+    def _get_return_nodes_skip_functions(self) -> Iterator[nodes.Return]:
         yield self
 
 
@@ -3570,7 +3574,7 @@ class Slice(NodeNG):
         self.upper = upper
         self.step = step
 
-    def _wrap_attribute(self, attr):
+    def _wrap_attribute(self, attr: NodeNG | None) -> NodeNG:
         """Wrap the empty attributes of the Slice in a Const node."""
         if not attr:
             const = const_factory(attr)
@@ -3813,7 +3817,9 @@ class Subscript(NodeNG):
 
     @decorators.raise_if_nothing_inferred
     @decorators.path_wrapper
-    def _infer(self, context: InferenceContext | None = None):
+    def _infer(
+        self, context: InferenceContext | None = None
+    ) -> Generator[InferenceResult, None, InferenceErrorInfo | None]:
         return self._infer_subscript(context)
 
     @decorators.raise_if_nothing_inferred
@@ -4495,12 +4501,12 @@ class While(_base_nodes.MultiLineWithElseBlockNode, _base_nodes.Statement):
         yield from self.body
         yield from self.orelse
 
-    def _get_yield_nodes_skip_functions(self):
+    def _get_yield_nodes_skip_functions(self) -> Iterator[nodes.Yield]:
         """A While node can contain a Yield node in the test"""
         yield from self.test._get_yield_nodes_skip_functions()
         yield from super()._get_yield_nodes_skip_functions()
 
-    def _get_yield_nodes_skip_lambdas(self):
+    def _get_yield_nodes_skip_lambdas(self) -> Iterator[nodes.Yield]:
         """A While node can contain a Yield node in the test"""
         yield from self.test._get_yield_nodes_skip_lambdas()
         yield from super()._get_yield_nodes_skip_lambdas()
@@ -4631,10 +4637,10 @@ class Yield(NodeNG):
         if self.value is not None:
             yield self.value
 
-    def _get_yield_nodes_skip_functions(self):
+    def _get_yield_nodes_skip_functions(self) -> Iterator[nodes.Yield]:
         yield self
 
-    def _get_yield_nodes_skip_lambdas(self):
+    def _get_yield_nodes_skip_lambdas(self) -> Iterator[nodes.Yield]:
         yield self
 
 
@@ -5051,7 +5057,9 @@ class Unknown(_base_nodes.AssignTypeNode):
     def pytype(self) -> Literal["Unknown"]:
         return "Unknown"
 
-    def _infer(self, context: InferenceContext | None = None):
+    def _infer(
+        self, context: InferenceContext | None = None
+    ) -> Generator[util.UninferableBase]:
         """Inference on an Unknown node immediately terminates."""
         yield util.Uninferable
 

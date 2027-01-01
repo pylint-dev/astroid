@@ -39,6 +39,8 @@ from astroid.nodes import node_classes
 from astroid.typing import InferenceResult, SuccessfulInferenceResult
 
 if TYPE_CHECKING:
+    from typing import NoReturn
+
     from astroid.objects import Property
 
 IMPL_PREFIX = "attr_"
@@ -80,7 +82,7 @@ class ObjectModel:
     def __init__(self):
         self._instance = None
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         import pprint  # pylint: disable=import-outside-toplevel
 
         result = []
@@ -118,7 +120,7 @@ class ObjectModel:
         # underlying data model and to the instance for which it got accessed.
         return self(instance)
 
-    def __contains__(self, name) -> bool:
+    def __contains__(self, name: str) -> bool:
         return name in self.attributes()
 
     @lru_cache  # noqa
@@ -776,13 +778,15 @@ class GeneratorBaseModel(FunctionModel, ContextManagerModel):
             if isinstance(method, nodes.FunctionDef):
                 method = bases.BoundMethod(method, _get_bound_node(self))
 
-            def patched(cls, meth=method):
+            def patched(
+                cls: GeneratorBaseModel, meth: InferenceResult = method
+            ) -> InferenceResult:
                 return meth
 
             setattr(type(self), IMPL_PREFIX + name, property(patched))
 
     @property
-    def attr___get__(self):
+    def attr___get__(self) -> NoReturn:
         # Generators are not descriptors
         raise AttributeInferenceError(target=self._instance, attribute="__get__")
 
@@ -849,7 +853,7 @@ class ExceptionInstanceModel(InstanceModel):
 
 class SyntaxErrorInstanceModel(ExceptionInstanceModel):
     @property
-    def attr_text(self):
+    def attr_text(self) -> node_classes.Const:
         return node_classes.Const("")
 
 
@@ -861,15 +865,15 @@ class GroupExceptionInstanceModel(ExceptionInstanceModel):
 
 class OSErrorInstanceModel(ExceptionInstanceModel):
     @property
-    def attr_filename(self):
+    def attr_filename(self) -> node_classes.Const:
         return node_classes.Const("")
 
     @property
-    def attr_errno(self):
+    def attr_errno(self) -> node_classes.Const:
         return node_classes.Const(0)
 
     @property
-    def attr_strerror(self):
+    def attr_strerror(self) -> node_classes.Const:
         return node_classes.Const("")
 
     attr_filename2 = attr_filename
@@ -877,17 +881,17 @@ class OSErrorInstanceModel(ExceptionInstanceModel):
 
 class ImportErrorInstanceModel(ExceptionInstanceModel):
     @property
-    def attr_name(self):
+    def attr_name(self) -> node_classes.Const:
         return node_classes.Const("")
 
     @property
-    def attr_path(self):
+    def attr_path(self) -> node_classes.Const:
         return node_classes.Const("")
 
 
 class UnicodeDecodeErrorInstanceModel(ExceptionInstanceModel):
     @property
-    def attr_object(self):
+    def attr_object(self) -> node_classes.Const:
         return node_classes.Const(b"")
 
 

@@ -11,10 +11,14 @@ import functools
 import sys
 import warnings
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import pytest
 
 from astroid import manager, nodes, transforms
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 
 def require_version(minver: str = "0.0.0", maxver: str = "4.0.0") -> Callable:
@@ -49,12 +53,12 @@ def require_version(minver: str = "0.0.0", maxver: str = "4.0.0") -> Callable:
     return check_require_version
 
 
-def get_name_node(start_from, name, index=0):
+def get_name_node(start_from: nodes.NodeNG, name: str, index: int = 0) -> nodes.Name:
     return [n for n in start_from.nodes_of_class(nodes.Name) if n.name == name][index]
 
 
 @contextlib.contextmanager
-def enable_warning(warning):
+def enable_warning(warning: type[Warning]) -> Generator[None]:
     warnings.simplefilter("always", warning)
     try:
         yield
@@ -64,7 +68,7 @@ def enable_warning(warning):
         warnings.simplefilter("default", warning)
 
 
-def brainless_manager():
+def brainless_manager() -> manager.AstroidManager:
     m = manager.AstroidManager()
     # avoid caching into the AstroidManager borg since we get problems
     # with other tests :

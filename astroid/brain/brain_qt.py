@@ -61,7 +61,7 @@ def transform_pyside_signal(node: nodes.ClassDef) -> None:
     node.instance_attrs["emit"] = [signal_cls["emit"]]
 
 
-def pyqt4_qtcore_transform():
+def pyqt4_qtcore_transform() -> nodes.Module:
     return AstroidBuilder(AstroidManager()).string_build("""
 
 def SIGNAL(signal_name): pass

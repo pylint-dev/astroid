@@ -8,10 +8,16 @@ from __future__ import annotations
 
 from functools import lru_cache
 from importlib import metadata
+from typing import TYPE_CHECKING
 
 from astroid import nodes
 from astroid.builder import extract_node
 from astroid.context import InferenceContext
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from astroid.typing import InferenceResult
 
 # Class subscript is available in numpy starting with version 1.20.0
 NUMPY_VERSION_TYPE_HINTS_SUPPORT = ("1", "20", "0")
@@ -47,7 +53,7 @@ def _get_numpy_version() -> tuple[str, str, str]:
 
 def infer_numpy_name(
     sources: dict[str, str], node: nodes.Name, context: InferenceContext | None = None
-):
+) -> Iterator[InferenceResult]:
     extracted_node = extract_node(sources[node.name])
     return extracted_node.infer(context=context)
 
@@ -56,7 +62,7 @@ def infer_numpy_attribute(
     sources: dict[str, str],
     node: nodes.Attribute,
     context: InferenceContext | None = None,
-):
+) -> Iterator[InferenceResult]:
     extracted_node = extract_node(sources[node.attrname])
     return extracted_node.infer(context=context)
 
