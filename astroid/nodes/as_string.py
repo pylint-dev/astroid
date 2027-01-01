@@ -98,6 +98,18 @@ class AsStringVisitor:
 
         return False
 
+    @staticmethod
+    def _yield_parens(node: nodes.Yield | nodes.YieldFrom, expr: str) -> str:
+        """Wrap a yield expression in parens unless the grammar allows it bare.
+
+        That is only as a statement of its own or as the value of an assignment.
+        """
+        if isinstance(
+            node.parent, (nodes.Expr, nodes.Assign, nodes.AnnAssign, nodes.AugAssign)
+        ):
+            return expr
+        return f"({expr})"
+
     # visit_<node> methods ###########################################
 
     def visit_await(self, node: nodes.Await) -> str:
@@ -632,20 +644,12 @@ class AsStringVisitor:
     def visit_yield(self, node: nodes.Yield) -> str:
         """yield an ast.Yield node as string"""
         yi_val = (" " + node.value.accept(self)) if node.value else ""
-        expr = "yield" + yi_val
-        if node.parent.is_statement:
-            return expr
-
-        return f"({expr})"
+        return self._yield_parens(node, "yield" + yi_val)
 
     def visit_yieldfrom(self, node: nodes.YieldFrom) -> str:
         """Return an nodes.YieldFrom node as string."""
         yi_val = (" " + node.value.accept(self)) if node.value else ""
-        expr = "yield from" + yi_val
-        if node.parent.is_statement:
-            return expr
-
-        return f"({expr})"
+        return self._yield_parens(node, "yield from" + yi_val)
 
     def visit_starred(self, node: nodes.Starred) -> str:
         """return Starred node as string"""
