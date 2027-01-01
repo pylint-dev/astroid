@@ -9,17 +9,23 @@ Helps with understanding everything imported from 'gi.repository'
 
 # pylint:disable=import-error,import-outside-toplevel
 
+from __future__ import annotations
+
 import enum
 import inspect
 import itertools
 import re
 import sys
 import warnings
+from typing import TYPE_CHECKING
 
 from astroid import nodes
 from astroid.builder import AstroidBuilder
 from astroid.exceptions import AstroidBuildingError
 from astroid.manager import AstroidManager
+
+if TYPE_CHECKING:
+    import types
 
 _inspected_modules = {}
 
@@ -54,7 +60,7 @@ _special_methods = frozenset(
 )
 
 
-def _gi_supports_inspect_signature():
+def _gi_supports_inspect_signature() -> bool:
     """
     Indicates if pygobject supports inspect.signature().
     """
@@ -83,7 +89,7 @@ def _gi_is_method_call(obj):
     return inspect.ismethod(obj) or inspect.ismethoddescriptor(obj)
 
 
-def _gi_build_stub(parent):  # noqa: C901
+def _gi_build_stub(parent: types.ModuleType | type[object]) -> str:  # noqa: C901
     """
     Inspect the passed module recursively and build stubs for functions,
     classes, etc.
@@ -205,7 +211,7 @@ def _gi_build_stub(parent):  # noqa: C901
     return ret
 
 
-def _import_gi_module(modname):
+def _import_gi_module(modname: str) -> nodes.Module:
     # we only consider gi.repository submodules
     if not modname.startswith("gi.repository."):
         raise AstroidBuildingError(modname=modname)
@@ -258,7 +264,7 @@ def _import_gi_module(modname):
     return astng
 
 
-def _looks_like_require_version(node) -> bool:
+def _looks_like_require_version(node: nodes.Call) -> bool:
     # Return whether this looks like a call to gi.require_version(<name>, <version>)
     # Only accept function calls with two constant arguments
     if len(node.args) != 2:

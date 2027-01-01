@@ -11,7 +11,7 @@ import keyword
 import unicodedata
 from collections.abc import Iterator
 from textwrap import dedent
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from astroid import arguments, bases, nodes, util
 from astroid.builder import AstroidBuilder, _extract_single_node, extract_node
@@ -27,6 +27,9 @@ from astroid.exceptions import (
 from astroid.inference_tip import inference_tip
 from astroid.manager import AstroidManager
 from astroid.nodes.scoped_nodes.scoped_nodes import SYNTHETIC_ROOT
+
+if TYPE_CHECKING:
+    from astroid.typing import InferenceResult
 
 ENUM_QNAME: Final[str] = "enum.Enum"
 TYPING_NAMEDTUPLE_QUALIFIED: Final = {
@@ -202,7 +205,7 @@ def _has_namedtuple_base(node: nodes.ClassDef) -> bool:
     return bool(set(node.basenames) & TYPING_NAMEDTUPLE_BASENAMES)
 
 
-def _looks_like(node, name) -> bool:
+def _looks_like(node: nodes.Call, name: str) -> bool:
     func = node.func
     if isinstance(func, nodes.Attribute):
         return func.attrname == name
@@ -299,7 +302,7 @@ class {name}(tuple):
     return iter([class_node])
 
 
-def _get_renamed_namedtuple_attributes(field_names):
+def _get_renamed_namedtuple_attributes(field_names: tuple[str, ...]) -> tuple[str, ...]:
     names = list(field_names)
     seen = set()
     for i, name in enumerate(field_names):
@@ -645,7 +648,9 @@ def infer_enum_class(node: nodes.ClassDef) -> nodes.ClassDef:
     return node
 
 
-def infer_typing_namedtuple_class(class_node, context: InferenceContext | None = None):
+def infer_typing_namedtuple_class(
+    class_node: nodes.ClassDef, context: InferenceContext | None = None
+) -> Iterator[nodes.ClassDef]:
     """Infer a subclass of typing.NamedTuple."""
     # Check if it has the corresponding bases
     annassigns_fields = [
@@ -681,7 +686,9 @@ def infer_typing_namedtuple_class(class_node, context: InferenceContext | None =
     return iter((generated_class_node,))
 
 
-def infer_typing_namedtuple_function(node, context: InferenceContext | None = None):
+def infer_typing_namedtuple_function(
+    node: nodes.FunctionDef, context: InferenceContext | None = None
+) -> Iterator[InferenceResult]:
     """
     Starting with python3.9, NamedTuple is a function of the typing module.
     The class NamedTuple is build dynamically through a call to `type` during

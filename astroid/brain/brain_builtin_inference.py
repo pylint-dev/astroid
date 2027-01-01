@@ -162,7 +162,7 @@ def _use_default() -> NoReturn:  # pragma: no cover
     raise UseInferenceDefault()
 
 
-def _extend_string_class(class_node, code, rvalue):
+def _extend_string_class(class_node: nodes.ClassDef, code: str, rvalue: str) -> None:
     """Function to extend builtin str/unicode class."""
     code = code.format(rvalue=rvalue)
     fake = AstroidBuilder(AstroidManager()).string_build(code)["whatever"]
@@ -182,7 +182,7 @@ def _extend_builtins(class_transforms):
         transform(builtin_ast[class_name])
 
 
-def on_bootstrap():
+def on_bootstrap() -> None:
     """Called by astroid_bootstrapping()."""
     _extend_builtins(
         {
@@ -777,7 +777,7 @@ def _infer_object__new__decorator(
     return iter((node.instantiate_class(),))
 
 
-def _infer_object__new__decorator_check(node) -> bool:
+def _infer_object__new__decorator_check(node: nodes.ClassDef) -> bool:
     """Predicate before inference_tip.
 
     Check if the given ClassDef has an @object.__new__ decorator

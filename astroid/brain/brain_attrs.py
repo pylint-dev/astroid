@@ -48,7 +48,9 @@ ATTRS_NAMES = frozenset(
 )
 
 
-def is_decorated_with_attrs(node, decorator_names=ATTRS_NAMES) -> bool:
+def is_decorated_with_attrs(
+    node: nodes.ClassDef, decorator_names: frozenset[str] = ATTRS_NAMES
+) -> bool:
     """Return whether a decorated node has an attr decorator applied."""
     if not node.decorators:
         return False

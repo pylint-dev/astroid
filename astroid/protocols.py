@@ -59,23 +59,23 @@ def _infer_unary_op(obj: Any, op: str) -> ConstFactoryResult:
     return nodes.const_factory(value)
 
 
-def tuple_infer_unary_op(self, op):
+def tuple_infer_unary_op(self: nodes.Tuple, op: str) -> ConstFactoryResult:
     return _infer_unary_op(tuple(self.elts), op)
 
 
-def list_infer_unary_op(self, op):
+def list_infer_unary_op(self: nodes.List, op: str) -> ConstFactoryResult:
     return _infer_unary_op(self.elts, op)
 
 
-def set_infer_unary_op(self, op):
+def set_infer_unary_op(self: nodes.Set, op: str) -> ConstFactoryResult:
     return _infer_unary_op(set(self.elts), op)
 
 
-def const_infer_unary_op(self, op):
+def const_infer_unary_op(self: nodes.Const, op: str) -> ConstFactoryResult:
     return _infer_unary_op(self.value, op)
 
 
-def dict_infer_unary_op(self, op):
+def dict_infer_unary_op(self: nodes.Dict, op: str) -> ConstFactoryResult:
     return _infer_unary_op(dict(self.items), op)
 
 
@@ -818,7 +818,9 @@ ExceptionGroup
     }
 
 
-def _infer_context_manager(self, mgr, context):
+def _infer_context_manager(
+    self: nodes.With, mgr: nodes.NodeNG, context: InferenceContext | None
+) -> Iterator[InferenceResult]:
     try:
         inferred = next(mgr.infer(context=context))
     except StopIteration as e:

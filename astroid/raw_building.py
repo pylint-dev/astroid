@@ -46,7 +46,9 @@ def _attach_local_node(parent, node, name: str) -> None:
     parent.add_local_node(node)
 
 
-def _add_dunder_class(func, parent: nodes.NodeNG, member) -> None:
+def _add_dunder_class(
+    func: nodes.FunctionDef, parent: nodes.NodeNG, member: object
+) -> None:
     """Add a __class__ member to the given func node, if we can determine it."""
     python_cls = member.__class__
     cls_name = getattr(python_cls, "__name__", None)
@@ -64,14 +66,20 @@ def build_dummy(runtime_object) -> nodes.EmptyNode:
     return enode
 
 
-def attach_dummy_node(node, name: str, runtime_object=_EMPTY_OBJECT_MARKER) -> None:
+def attach_dummy_node(
+    node: nodes.Module | nodes.ClassDef,
+    name: str,
+    runtime_object: object = _EMPTY_OBJECT_MARKER,
+) -> None:
     """create a dummy node and register it in the locals of the given
     node with the specified name
     """
     _attach_local_node(node, build_dummy(runtime_object), name)
 
 
-def attach_const_node(node, name: str, value) -> None:
+def attach_const_node(
+    node: nodes.Module | nodes.ClassDef, name: str, value: object
+) -> None:
     """create a Const node and register it in the locals of the given
     node with the specified name
     """
@@ -83,7 +91,9 @@ def attach_const_node(node, name: str, value) -> None:
         _attach_local_node(node, nodes.const_factory(value), name)
 
 
-def attach_import_node(node, modname: str, membername: str) -> None:
+def attach_import_node(
+    node: nodes.Module | nodes.ClassDef, modname: str, membername: str
+) -> None:
     """create a ImportFrom node and register it in the locals of the given
     node with the specified name
     """
@@ -426,7 +436,7 @@ def _build_from_function(
     return build_dummy(member)
 
 
-def _safe_has_attribute(obj, member: str) -> bool:
+def _safe_has_attribute(obj: object, member: str) -> bool:
     """Required because unexpected RunTimeError can be raised.
 
     See https://github.com/pylint-dev/astroid/issues/1958
@@ -563,7 +573,9 @@ class InspectBuilder:
                     node.add_local_node(child, alias)
         return None
 
-    def imported_member(self, node, member, name: str) -> bool:
+    def imported_member(
+        self, node: nodes.Module | nodes.ClassDef, member: object, name: str
+    ) -> bool:
         """verify this is not an imported class or handle it"""
         # /!\ some classes like ExtensionClass doesn't have a __module__
         # attribute ! Also, this may trigger an exception on badly built module
@@ -631,7 +643,7 @@ class InspectBuilder:
 _CONST_PROXY: dict[type, nodes.ClassDef] = {}
 
 
-def _set_proxied(const) -> nodes.ClassDef:
+def _set_proxied(const: nodes.Const) -> nodes.ClassDef:
     # TODO : find a nicer way to handle this situation;
     return _CONST_PROXY[const.value.__class__]
 
