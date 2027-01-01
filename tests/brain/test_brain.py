@@ -4,11 +4,13 @@
 
 from __future__ import annotations
 
+import importlib.machinery
 import io
 import re
 import subprocess
 import sys
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 import pytest
@@ -23,6 +25,7 @@ from astroid.exceptions import (
     InferenceError,
     UseInferenceDefault,
 )
+from astroid.interpreter._import.spec import ImportlibFinder, ModuleSpec, ModuleType
 
 
 def assertEqualMro(klass: nodes.ClassDef, expected_mro: list[str]) -> None:
@@ -216,6 +219,33 @@ class CollectionsBrain(unittest.TestCase):
             check=False,
         )
         assert result.returncode == 0, result.stderr
+
+    def test_importlib_finder_stdlib_find_spec_value_error(self) -> None:
+        ImportlibFinder.find_module.cache_clear()
+        self.addCleanup(ImportlibFinder.find_module.cache_clear)
+        with mock.patch("importlib.util.find_spec", side_effect=ValueError):
+            result = ImportlibFinder.find_module(
+                "abc", ("collections", "abc"), ("collections",), ()
+            )
+        self.assertIsNone(result)
+
+    def test_importlib_finder_stdlib_aliased_package(self) -> None:
+        ImportlibFinder.find_module.cache_clear()
+        self.addCleanup(ImportlibFinder.find_module.cache_clear)
+        origin = "stdlib/pkg/__init__.py"
+        fake_spec = importlib.machinery.ModuleSpec(
+            "collections.abc",
+            importlib.machinery.SourceFileLoader("collections.abc", origin),
+            origin=origin,
+            is_package=True,
+        )
+        with mock.patch("importlib.util.find_spec", return_value=fake_spec):
+            result = ImportlibFinder.find_module(
+                "abc", ("collections", "abc"), ("collections",), ()
+            )
+        self.assertEqual(
+            result, ModuleSpec("abc", ModuleType.PKG_DIRECTORY, "stdlib/pkg")
+        )
 
     def test_collections_object_not_subscriptable(self) -> None:
         """
