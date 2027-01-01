@@ -22,9 +22,14 @@ on:
       - main
       - maintenance/**
   # The benchmarks take a lot of runner time: in a pull request they only run
-  # with the 'topic-performance' label.
+  # with the 'topic-performance' label, and when a change can affect them.
   pull_request:
     types: [opened, synchronize, reopened, labeled]
+    paths:
+      - "astroid/**"
+      - "tests/benchmarks/**"
+      - "pyproject.toml"
+      - ".github/workflows/codspeed.yaml"
   # `workflow_dispatch` allows CodSpeed to trigger backtest
   # performance analysis in order to generate initial data.
   workflow_dispatch:
