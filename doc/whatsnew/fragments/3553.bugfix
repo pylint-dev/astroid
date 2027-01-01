@@ -1,0 +1,6 @@
+Dataclass fields that a subclass redefines as keyword-only, or as positional again, are
+no longer duplicated in the inferred ``__init__``. They also keep their position,
+annotation and default. pylint no longer reports ``no-value-for-parameter`` for valid
+calls of such dataclasses.
+
+Refs #3553

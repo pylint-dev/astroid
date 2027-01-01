@@ -208,11 +208,42 @@ def _find_arguments_from_base_classes(
             #         # Uninferables currently.
             #         pass
             #     all_have_defaults = False
+            kw_only_store.pop(posarg, None)
             pos_only_store[posarg] = data
 
         for kwarg, data in kw_only.items():
+            pos_only_store.pop(kwarg, None)
             kw_only_store[kwarg] = data
     return pos_only_store, kw_only_store
+
+
+def _sort_by_field_order(
+    node: nodes.ClassDef, store: dict[str, tuple[str | None, str | None]]
+) -> dict[str, tuple[str | None, str | None]]:
+    """Sort the arguments in the order in which their fields were first defined.
+
+    A field that is redefined in a subclass keeps its original position, even if it
+    used to be keyword-only.
+    """
+    try:
+        mro = node.mro()
+    except MroError:
+        return store
+
+    field_order: dict[str, int] = {}
+    for base in reversed(mro):
+        if base.is_dataclass:
+            for assign in _get_dataclass_attributes(base, init=True):
+                field_order.setdefault(assign.target.name, len(field_order))
+
+    # Arguments that aren't fields, like "self" or the ones of a handwritten __init__,
+    # stay behind the argument they follow.
+    position = -1
+    positions: dict[str, int] = {}
+    for name in store:
+        position = field_order.get(name, position)
+        positions[name] = position
+    return dict(sorted(store.items(), key=lambda item: positions[item[0]]))
 
 
 def _parse_arguments_into_strings(
@@ -269,11 +300,10 @@ def _generate_dataclass_init(
     """Return an init method for a dataclass given the targets."""
     # pylint: disable = too-many-locals, too-many-branches, too-many-statements
 
-    params: list[str] = []
-    kw_only_params: list[str] = []
     assignments: list[str] = []
 
-    prev_pos_only_store, prev_kw_only_store = _find_arguments_from_base_classes(node)
+    # Start with the arguments of the base classes and update them with our own fields
+    pos_only_store, kw_only_store = _find_arguments_from_base_classes(node)
 
     for assign in assigns:
         name, annotation, value = assign.target.name, assign.annotation, assign.value
@@ -300,8 +330,8 @@ def _generate_dataclass_init(
                 for keyword in value.keywords  # type: ignore[union-attr] # value is never None
             ):
                 # Also remove the name from the previous arguments to be inserted later
-                prev_pos_only_store.pop(name, None)
-                prev_kw_only_store.pop(name, None)
+                pos_only_store.pop(name, None)
+                kw_only_store.pop(name, None)
                 continue
 
         if _is_init_var(annotation):  # type: ignore[arg-type] # annotation is never None
@@ -354,59 +384,39 @@ def _generate_dataclass_init(
             if previous_default:
                 default_str = previous_default.as_string()
 
-        # Construct the param string to add to the init if necessary
-        param_str = name
-        if ann_str is not None:
-            param_str += f": {ann_str}"
-        if default_str is not None:
-            param_str += f" = {default_str}"
-
-        # If the field is a kw_only field, we need to add it to the kw_only_params
-        # This overwrites whether or not the class is kw_only decorated
+        # The kw_only argument of a field takes precedence over the decorator's
+        kw_only = kw_only_decorated
         if is_field:
-            kw_only = [k for k in value.keywords if k.arg == "kw_only"]  # type: ignore[union-attr]
-            if kw_only:
-                if kw_only[0].value.bool_value() is True:
-                    kw_only_params.append(param_str)
-                else:
-                    params.append(param_str)
-                continue
-        # If kw_only decorated, we need to add all parameters to the kw_only_params
-        if kw_only_decorated:
-            if name in prev_kw_only_store:
-                prev_kw_only_store[name] = (ann_str, default_str)
-            else:
-                kw_only_params.append(param_str)
+            for keyword in value.keywords:  # type: ignore[union-attr]
+                if keyword.arg == "kw_only":
+                    kw_only = keyword.value.bool_value() is True
+
+        # If the name was previously seen, overwrite that data. The field might also
+        # have changed from positional to keyword-only or the other way around.
+        if kw_only:
+            pos_only_store.pop(name, None)
+            kw_only_store[name] = (ann_str, default_str)
         else:
-            # If the name was previously seen, overwrite that data
-            # pylint: disable-next=else-if-used
-            if name in prev_pos_only_store:
-                prev_pos_only_store[name] = (ann_str, default_str)
-            elif name in prev_kw_only_store:
-                params = [name, *params]
-                prev_kw_only_store.pop(name)
-            else:
-                params.append(param_str)
+            kw_only_store.pop(name, None)
+            pos_only_store[name] = (ann_str, default_str)
 
         if not init_var:
             assignments.append(assignment_str)
 
-    prev_pos_only, prev_kw_only = _parse_arguments_into_strings(
-        prev_pos_only_store, prev_kw_only_store
+    pos_only, kw_only_args = _parse_arguments_into_strings(
+        _sort_by_field_order(node, pos_only_store),
+        _sort_by_field_order(node, kw_only_store),
     )
 
     # Construct the new init method parameter string
     # First we do the positional only parameters, making sure to add the
     # self parameter and the comma to allow adding keyword only parameters
-    params_string = "" if "self" in prev_pos_only else "self, "
-    params_string += prev_pos_only + ", ".join(params)
-    if not params_string.endswith(", "):
-        params_string += ", "
+    params_string = "" if "self" in pos_only_store else "self, "
+    params_string += pos_only
 
     # Then we add the keyword only parameters
-    if prev_kw_only or kw_only_params:
-        params_string += "*, "
-    params_string += f"{prev_kw_only}{', '.join(kw_only_params)}"
+    if kw_only_args:
+        params_string += f"*, {kw_only_args}"
 
     assignments_string = "\n    ".join(assignments) if assignments else "pass"
     return f"def __init__({params_string}) -> None:\n    {assignments_string}"
