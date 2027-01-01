@@ -4,6 +4,59 @@
 
 .. towncrier release notes start
 
+What's new in astroid 4.4.3?
+----------------------------
+Release date: 2027-01-01
+
+
+Bug Fixes
+---------
+
+- A package that imports one of its own modules, like ``from fruit import apple``
+  in ``fruit/__init__.py``, is no longer built again and again when it is reached
+  through a symbolic link. It ended in a ``RecursionError``, a lot of "Astroid was
+  unable to transform" warnings and a run that could last for hours.
+
+  Refs #2127 (`#2127 <https://github.com/pylint-dev/astroid/issues/2127>`_)
+
+- Fix ``__doc__`` and ``__annotations__`` of a lambda in the object model.
+  Getting them raised ``AttributeError`` because the lambda has no docstring
+  node and no return annotation. They are now ``None`` and an empty dict, as
+  at runtime.
+
+  Refs #3419 (`#3419 <https://github.com/pylint-dev/astroid/issues/3419>`_)
+
+- Changing ``AstroidManager.prefer_stubs`` now drops the cached modules
+  that the new value builds from another file and clears inference results,
+  so that the previous choice between a source file and its stub is not
+  reused. Every other module is kept.
+
+  Refs #3439 (`#3439 <https://github.com/pylint-dev/astroid/issues/3439>`_)
+
+- The machine limits that NumPy 2.4 and later set in C on ``numpy.finfo`` instances
+  (``eps``, ``max``, ``min`` and the others) are now known, so pylint no longer reports
+  ``no-member`` on them.
+
+  Refs #3487
+  Closes pylint-dev/pylint#10806 (`#3487 <https://github.com/pylint-dev/astroid/issues/3487>`_)
+
+- ``attrs.Factory`` and ``Factory`` imported from ``attrs``, under any name, are now
+  recognized as attribute defaults in ``attrs`` classes, like ``attr.Factory`` already was.
+  This fixes false positives such as ``no-member`` on ``x: list = attrs.Factory(list)``.
+
+  Refs #3559 (`#3559 <https://github.com/pylint-dev/astroid/issues/3559>`_)
+
+- Finding whether a class is a metaclass no longer starts over each time the
+  inference of its bases leads back to the class itself, for example through
+  ``cls`` in one of its methods. It used to recurse until the stack ran out,
+  which made PyPy crash with ``TypeError: couldn't record exception context``.
+
+  Refs #3576
+  Refs #3639
+  Refs pylint-dev/pylint#5408 (`#3576 <https://github.com/pylint-dev/astroid/issues/3576>`_)
+
+
+
 What's new in astroid 4.4.2?
 ----------------------------
 Release date: 2026-12-19
