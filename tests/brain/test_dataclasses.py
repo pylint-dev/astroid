@@ -2,12 +2,14 @@
 # For details: https://github.com/pylint-dev/astroid/blob/main/LICENSE
 # Copyright (c) https://github.com/pylint-dev/astroid/blob/main/CONTRIBUTORS.txt
 
+import textwrap
+
 import pytest
 
 import astroid
 from astroid import bases, nodes
 from astroid.const import PY312_PLUS
-from astroid.exceptions import InferenceError
+from astroid.exceptions import InferenceError, NoDefault
 from astroid.util import Uninferable
 
 parametrize_module = pytest.mark.parametrize(
@@ -1119,6 +1121,113 @@ def test_dataclass_non_default_argument_after_default() -> None:
     """)
 
     assert next(impossible.infer()) is Uninferable
+
+
+@pytest.mark.parametrize(
+    "base_classes,expected",
+    [
+        pytest.param(
+            """
+            @dataclass
+            class A:
+                x: int = 1
+            """,
+            "1",
+            id="plain-default",
+        ),
+        pytest.param(
+            """
+            @dataclass
+            class A:
+                x: int = field(default=1, init=False)
+            """,
+            "1",
+            id="field-default",
+        ),
+        pytest.param(
+            """
+            class A:
+                x = 1
+            """,
+            "1",
+            id="base-is-not-a-dataclass",
+        ),
+        pytest.param(
+            """
+            @dataclass
+            class Oldest:
+                x: int = field(default=1)
+
+            @dataclass
+            class A(Oldest):
+                x: int = field(default=2)
+            """,
+            "2",
+            id="nearest-base",
+        ),
+        pytest.param(
+            """
+            @dataclass
+            class Oldest:
+                x: int = 1
+
+            @dataclass
+            class A(Oldest):
+                x: int
+            """,
+            "1",
+            id="nearest-base-has-no-value",
+        ),
+        pytest.param(
+            """
+            @dataclass
+            class A:
+                x: list = field(default_factory=list)
+            """,
+            None,
+            id="default-factory",
+        ),
+        pytest.param(
+            """
+            @dataclass(slots=True)
+            class A:
+                x: int = 1
+            """,
+            None,
+            id="slots",
+        ),
+        pytest.param(
+            """
+            class A:
+                x, y = 1, 2
+            """,
+            # There is a default at runtime, but only plain assignments are supported
+            None,
+            id="unpacked-value",
+        ),
+    ],
+)
+def test_dataclass_field_inherits_default(
+    base_classes: str, expected: str | None
+) -> None:
+    """Test that a field without a value has the class attribute of the nearest base
+    class as its default, as it does at runtime.
+    """
+    module = astroid.parse(
+        "from dataclasses import dataclass, field\n"
+        + textwrap.dedent(base_classes)
+        + textwrap.dedent("""
+        @dataclass
+        class Child(A):
+            x: object
+        """)
+    )
+    init = next(module["Child"].igetattr("__init__"))
+    if expected is None:
+        with pytest.raises(NoDefault):
+            init.args.default_value("x")
+    else:
+        assert init.args.default_value("x").as_string() == expected
 
 
 def test_dataclass_with_field_init_is_false() -> None:
