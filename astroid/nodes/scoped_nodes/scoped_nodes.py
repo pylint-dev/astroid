@@ -2621,6 +2621,11 @@ class ClassDef(
         :raises AstroidTypeError: If this class does not define a
             ``__getitem__`` method.
         """
+        # Bind the context before the lookup. The lookup infers the metaclass,
+        # which puts it on the inference path. A metaclass ``__getitem__`` called
+        # with that path could not infer the metaclass again when binding its
+        # first argument, and would get an instance instead of this class.
+        new_context = bind_context_to_node(context, self)
         try:
             methods = lookup(self, "__getitem__", context=context)
         except AttributeInferenceError as exc:
@@ -2645,7 +2650,6 @@ class ClassDef(
             return util.Uninferable
 
         # Create a new callcontext for providing index as an argument.
-        new_context = bind_context_to_node(context, self)
         new_context.callcontext = CallContext(args=[index], callee=method)
 
         try:
