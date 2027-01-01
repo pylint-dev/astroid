@@ -21,13 +21,21 @@ on:
     branches:
       - main
       - maintenance/**
+  # The benchmarks take a lot of runner time: in a pull request they only run
+  # with the 'topic-performance' label.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   # `workflow_dispatch` allows CodSpeed to trigger backtest
   # performance analysis in order to generate initial data.
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Adding another label gets its own group: it must not cancel the benchmarks
+  # that are running.
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{
+    github.event.action == 'labeled' && github.event.label.name != 'topic-performance'
+    && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -36,6 +44,11 @@ permissions:
 jobs:
   benchmarks:
     name: Run benchmarks
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'topic-performance') &&
+      (github.event.action != 'labeled' || github.event.label.name ==
+      'topic-performance'))
     runs-on: ubuntu-latest
     # mode: simulation captures a callgraph per benchmark for per-function
     # attribution on the dashboard. That instrumentation is ~10-50x slower
@@ -72,6 +85,11 @@ jobs:
 
   benchmarks-walltime:
     name: Run cold-start benchmarks
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'topic-performance') &&
+      (github.event.action != 'labeled' || github.event.label.name ==
+      'topic-performance'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
