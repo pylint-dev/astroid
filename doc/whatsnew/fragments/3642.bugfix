@@ -1,0 +1,7 @@
+A module that a package only gets through ``from .core import *``, and that ``core``
+leaves out of its ``__all__``, no longer hides a submodule with the same name.
+``asyncio.subprocess`` was inferred as the top-level ``subprocess`` module, which made
+pylint emit a wrong ``no-member`` for ``asyncio.subprocess.Process``.
+
+Refs #3642
+Refs pylint-dev/pylint#1469
