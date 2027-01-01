@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import textwrap
 import typing
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import partial
-from typing import Final
+from typing import Concatenate, Final, ParamSpec
 
 from astroid import context, nodes
 from astroid.brain.helpers import register_module_extender
@@ -24,6 +24,10 @@ from astroid.exceptions import (
 )
 from astroid.inference_tip import inference_tip
 from astroid.manager import AstroidManager
+from astroid.typing import InferenceResult
+
+_P = ParamSpec("_P")
+
 
 TYPING_TYPEVARS = {"TypeVar", "NewType"}
 TYPING_TYPEVARS_QUALIFIED: Final = {
@@ -268,7 +272,12 @@ def _looks_like_typing_alias(node: nodes.Call) -> bool:
 def _forbid_class_getitem_access(node: nodes.ClassDef) -> None:
     """Disable the access to __class_getitem__ method for the node in parameters."""
 
-    def full_raiser(origin_func, attr, *args, **kwargs):
+    def full_raiser(
+        origin_func: Callable[Concatenate[str, _P], list[InferenceResult]],
+        attr: str,
+        *args: _P.args,
+        **kwargs: _P.kwargs,
+    ) -> list[InferenceResult]:
         """
         Raises an AttributeInferenceError in case of access to __class_getitem__ method.
         Otherwise, just call origin_func.

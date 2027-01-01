@@ -17,7 +17,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, Union, cast
 
 from astroid import decorators, protocols, util
-from astroid.bases import Instance, _infer_stmts
+from astroid.bases import BaseInstance, Instance, _infer_stmts
 from astroid.const import _EMPTY_OBJECT_MARKER, PY314_PLUS, Context
 from astroid.context import CallContext, InferenceContext, copy_context
 from astroid.exceptions import (
@@ -769,7 +769,9 @@ class Arguments(
     See astroid/protocols.py for actual implementation.
     """
 
-    def _infer_name(self, frame, name):
+    def _infer_name(
+        self, frame: NodeNG | BaseInstance | None, name: str | None
+    ) -> str | None:
         if self.parent is frame:
             return name
         return None
@@ -784,7 +786,7 @@ class Arguments(
         return max(lineno, self.parent.fromlineno or 0)
 
     @cached_property
-    def arguments(self):
+    def arguments(self) -> list[AssignName]:
         """Get all the arguments for this node. This includes:
 
         * Positional only arguments
@@ -971,7 +973,7 @@ class Arguments(
                 return index, argument
         return None, None
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield from self.posonlyargs or ()
 
         for elt in self.posonlyargs_annotations:
@@ -1158,7 +1160,7 @@ class AssignAttr(_base_nodes.LookupMixIn, _base_nodes.ParentAssignNode):
     See astroid/protocols.py for actual implementation.
     """
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.expr
 
     @decorators.raise_if_nothing_inferred
@@ -1206,7 +1208,7 @@ class Assert(_base_nodes.Statement):
         self.fail = fail
         self.test = test
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.test
 
         if self.fail is not None:
@@ -1252,7 +1254,7 @@ class Assign(_base_nodes.AssignTypeNode, _base_nodes.Statement):
     See astroid/protocols.py for actual implementation.
     """
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield from self.targets
 
         yield self.value
@@ -1311,7 +1313,7 @@ class AnnAssign(_base_nodes.AssignTypeNode, _base_nodes.Statement):
     See astroid/protocols.py for actual implementation.
     """
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.target
         yield self.annotation
 
@@ -1395,7 +1397,7 @@ class AugAssign(
             return []
         return bad
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.target
         yield self.value
 
@@ -1513,7 +1515,7 @@ class BinOp(_base_nodes.OperatorNode):
             return []
         return bad
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.left
         yield self.right
 
@@ -1623,7 +1625,7 @@ class BoolOp(NodeNG):
         if values is not None:
             self.values = values
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield from self.values
 
     def op_precedence(self) -> int:
@@ -1733,7 +1735,7 @@ class Call(NodeNG):
         """The keyword arguments that unpack something."""
         return [keyword for keyword in self.keywords if keyword.arg is None]
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.func
 
         yield from self.args
@@ -2002,7 +2004,7 @@ class Comprehension(NodeNG):
 
         return stmts, False
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.target
         yield self.iter
 
@@ -2239,7 +2241,7 @@ class Decorators(NodeNG):
             raise ParentMissingError(target=self.parent)
         return self.parent.parent.frame()
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield from self.nodes
 
 
@@ -2284,7 +2286,7 @@ class DelAttr(_base_nodes.ParentAssignNode):
     def postinit(self, expr: NodeNG) -> None:
         self.expr = expr
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.expr
 
 
@@ -2324,7 +2326,7 @@ class Delete(_base_nodes.AssignTypeNode, _base_nodes.Statement):
     def postinit(self, targets: list[NodeNG]) -> None:
         self.targets = targets
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield from self.targets
 
 
@@ -2545,7 +2547,7 @@ class Expr(_base_nodes.Statement):
     def postinit(self, value: NodeNG) -> None:
         self.value = value
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.value
 
     def _get_yield_nodes_skip_functions(self) -> Iterator[nodes.Yield]:
@@ -2645,7 +2647,7 @@ class ExceptHandler(
         self.name = name
         self.body = body
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         if self.type is not None:
             yield self.type
 
@@ -2735,7 +2737,7 @@ class For(
         """The line on which the beginning of this block ends."""
         return self.iter.tolineno
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.target
         yield self.iter
 
@@ -2788,7 +2790,7 @@ class Await(NodeNG):
     def postinit(self, value: NodeNG) -> None:
         self.value = value
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.value
 
 
@@ -2929,7 +2931,7 @@ class Attribute(NodeNG):
     def postinit(self, expr: NodeNG) -> None:
         self.expr = expr
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.expr
 
     @decorators.raise_if_nothing_inferred
@@ -2987,7 +2989,9 @@ class Global(_base_nodes.NoChildrenNode, _base_nodes.Statement):
             parent=parent,
         )
 
-    def _infer_name(self, frame, name):
+    def _infer_name(
+        self, frame: NodeNG | BaseInstance | None, name: str | None
+    ) -> str | None:
         return name
 
     @decorators.raise_if_nothing_inferred
@@ -3036,7 +3040,7 @@ class If(_base_nodes.MultiLineWithElseBlockNode, _base_nodes.Statement):
         """The line on which the beginning of this block ends."""
         return self.test.tolineno
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.test
 
         yield from self.body
@@ -3080,7 +3084,7 @@ class IfExp(NodeNG):
         self.body = body
         self.orelse = orelse
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.test
         yield self.body
         yield self.orelse
@@ -3252,7 +3256,7 @@ class Keyword(NodeNG):
     def postinit(self, value: NodeNG) -> None:
         self.value = value
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.value
 
 
@@ -3380,7 +3384,9 @@ class Nonlocal(_base_nodes.NoChildrenNode, _base_nodes.Statement):
             parent=parent,
         )
 
-    def _infer_name(self, frame, name):
+    def _infer_name(
+        self, frame: NodeNG | BaseInstance | None, name: str | None
+    ) -> str | None:
         return name
 
 
@@ -3487,7 +3493,7 @@ class Raise(_base_nodes.Statement):
             name.name == "NotImplementedError" for name in self.exc._get_name_nodes()
         )
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         if self.exc is not None:
             yield self.exc
 
@@ -3512,7 +3518,7 @@ class Return(_base_nodes.Statement):
     def postinit(self, value: NodeNG | None) -> None:
         self.value = value
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         if self.value is not None:
             yield self.value
 
@@ -3639,7 +3645,7 @@ class Slice(NodeNG):
     def getattr(self, attrname, context: InferenceContext | None = None):
         return self._proxied.getattr(attrname, context)
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         if self.lower is not None:
             yield self.lower
 
@@ -3697,7 +3703,7 @@ class Starred(_base_nodes.ParentAssignNode):
     See astroid/protocols.py for actual implementation.
     """
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.value
 
 
@@ -3746,7 +3752,7 @@ class Subscript(NodeNG):
         self.value = value
         self.slice = slice
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.value
         yield self.slice
 
@@ -3911,7 +3917,9 @@ class Try(_base_nodes.MultiLineWithElseBlockNode, _base_nodes.Statement):
         self.orelse = orelse
         self.finalbody = finalbody
 
-    def _infer_name(self, frame, name):
+    def _infer_name(
+        self, frame: NodeNG | BaseInstance | None, name: str | None
+    ) -> str | None:
         return name
 
     def block_range(self, lineno: int) -> tuple[int, int]:
@@ -3931,7 +3939,7 @@ class Try(_base_nodes.MultiLineWithElseBlockNode, _base_nodes.Statement):
         # handling of block_range for nodes with a potential `else` statement.
         return super().block_range(lineno)
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield from self.body
         yield from self.handlers
         yield from self.orelse
@@ -4005,10 +4013,12 @@ class TryStar(_base_nodes.MultiLineWithElseBlockNode, _base_nodes.Statement):
         if finalbody:
             self.finalbody = finalbody
 
-    def _infer_name(self, frame, name):
+    def _infer_name(
+        self, frame: NodeNG | BaseInstance | None, name: str | None
+    ) -> str | None:
         return name
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield from self.body
         yield from self.handlers
         yield from self.orelse
@@ -4371,7 +4381,7 @@ class UnaryOp(_base_nodes.OperatorNode):
             return []
         return bad
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.operand
 
     def op_precedence(self) -> int:
@@ -4495,7 +4505,7 @@ class While(_base_nodes.MultiLineWithElseBlockNode, _base_nodes.Statement):
         """The line on which the beginning of this block ends."""
         return self.test.tolineno
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.test
 
         yield from self.body
@@ -4633,7 +4643,7 @@ class Yield(NodeNG):
     def postinit(self, value: NodeNG | None) -> None:
         self.value = value
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         if self.value is not None:
             yield self.value
 
@@ -4742,7 +4752,7 @@ class FormattedValue(NodeNG):
         self.conversion = conversion
         self.format_spec = format_spec
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.value
 
         if self.format_spec is not None:
@@ -4850,7 +4860,7 @@ class JoinedStr(NodeNG):
         if values is not None:
             self.values = values
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield from self.values
 
     def _infer(

@@ -587,7 +587,7 @@ class Module(LocalsDictNodeNG):
         """
         return True
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield from self.body
 
     def frame(self, *, future: Literal[None, True] = None) -> Self:
@@ -605,7 +605,7 @@ class Module(LocalsDictNodeNG):
 
 
 class __SyntheticRoot(Module):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__("__astroid_synthetic", pure_python=False)
 
 
@@ -662,7 +662,7 @@ class GeneratorExp(ComprehensionScope):
         """
         return True
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.elt
 
         yield from self.generators
@@ -723,7 +723,7 @@ class DictComp(ComprehensionScope):
         """
         return util.Uninferable
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.key
         yield self.value
 
@@ -782,7 +782,7 @@ class SetComp(ComprehensionScope):
         """
         return util.Uninferable
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.elt
 
         yield from self.generators
@@ -827,7 +827,7 @@ class ListComp(ComprehensionScope):
             parent=parent,
         )
 
-    def postinit(self, elt: NodeNG, generators: list[nodes.Comprehension]):
+    def postinit(self, elt: NodeNG, generators: list[nodes.Comprehension]) -> None:
         self.elt = elt
         self.generators = generators
 
@@ -841,7 +841,7 @@ class ListComp(ComprehensionScope):
         """
         return util.Uninferable
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.elt
 
         yield from self.generators
@@ -1032,7 +1032,7 @@ class Lambda(_base_nodes.FilterStmtsBaseNode, LocalsDictNodeNG):
         """
         return True
 
-    def get_children(self):
+    def get_children(self) -> Iterator[NodeNG]:
         yield self.args
         yield self.body
 

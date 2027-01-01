@@ -10,7 +10,7 @@ import itertools
 import re
 from collections.abc import Callable, Iterable, Iterator
 from functools import lru_cache, partial
-from typing import NoReturn, cast
+from typing import TYPE_CHECKING, NoReturn, cast
 
 from astroid import arguments, helpers, nodes, objects, util
 from astroid.bases import Instance
@@ -31,6 +31,9 @@ from astroid.typing import (
     InferenceResult,
     SuccessfulInferenceResult,
 )
+
+if TYPE_CHECKING:
+    import string
 
 ContainerObjects = (
     objects.FrozenSet | objects.DictItems | objects.DictKeys | objects.DictValues
@@ -53,7 +56,7 @@ _MAX_INFERABLE_STR_LEN = int(1e8)
 
 
 @lru_cache(maxsize=1)
-def _get_bounded_formatter():
+def _get_bounded_formatter() -> string.Formatter:
     """Build the formatter lazily: importing ``string`` is costly at import time."""
     import string  # pylint: disable=import-outside-toplevel
 

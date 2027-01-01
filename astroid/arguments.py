@@ -8,7 +8,7 @@ from astroid import nodes
 from astroid.bases import Instance
 from astroid.context import CallContext, InferenceContext
 from astroid.exceptions import InferenceError, NoDefault
-from astroid.typing import InferenceResult
+from astroid.typing import InferenceResult, SuccessfulInferenceResult
 from astroid.util import Uninferable, UninferableBase, safe_infer
 
 
@@ -32,9 +32,11 @@ class CallSite:
     def __init__(
         self,
         callcontext: CallContext,
-        argument_context_map=None,
+        argument_context_map: (
+            dict[SuccessfulInferenceResult, InferenceContext] | None
+        ) = None,
         context: InferenceContext | None = None,
-    ):
+    ) -> None:
         if argument_context_map is None:
             argument_context_map = {}
         self.argument_context_map = argument_context_map
