@@ -536,6 +536,18 @@ def _arguments_infer_argname(
         yield from self.default_value(name).infer(context)
         yield util.Uninferable
     except NoDefault:
+        if self.parent.name == "__init__" and functype == "method":
+            for parameters, parameter_annotations in (
+                (self.posonlyargs, self.posonlyargs_annotations),
+                (self.args, self.annotations),
+                (self.kwonlyargs, self.kwonlyargs_annotations),
+            ):
+                for parameter, annotation in zip(parameters, parameter_annotations):
+                    if parameter.name == name and annotation is not None:
+                        yield from infer_instance_from_annotation(
+                            annotation, ctx=context
+                        )
+                        return
         yield util.Uninferable
 
 
