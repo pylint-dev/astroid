@@ -150,60 +150,7 @@ report.exclude_lines = [
 
 [tool.mypy]
 python_version = "3.11"
-files = [
-  "astroid/__main__.py",
-  "astroid/__pkginfo__.py",
-  "astroid/_ast.py",
-  "astroid/astroid_manager.py",
-  "astroid/brain/__init__.py",
-  "astroid/brain/brain_collections.py",
-  "astroid/brain/brain_crypt.py",
-  "astroid/brain/brain_ctypes.py",
-  "astroid/brain/brain_curses.py",
-  "astroid/brain/brain_datetime.py",
-  "astroid/brain/brain_dateutil.py",
-  "astroid/brain/brain_decimal.py",
-  "astroid/brain/brain_hashlib.py",
-  "astroid/brain/brain_http.py",
-  "astroid/brain/brain_hypothesis.py",
-  "astroid/brain/brain_io.py",
-  "astroid/brain/brain_mechanize.py",
-  "astroid/brain/brain_numpy_core_einsumfunc.py",
-  "astroid/brain/brain_numpy_core_fromnumeric.py",
-  "astroid/brain/brain_numpy_core_function_base.py",
-  "astroid/brain/brain_numpy_core_multiarray.py",
-  "astroid/brain/brain_numpy_core_numeric.py",
-  "astroid/brain/brain_numpy_core_numerictypes.py",
-  "astroid/brain/brain_numpy_core_umath.py",
-  "astroid/brain/brain_numpy_ma.py",
-  "astroid/brain/brain_numpy_random_mtrand.py",
-  "astroid/brain/brain_pathlib.py",
-  "astroid/brain/brain_pkg_resources.py",
-  "astroid/brain/brain_pytest.py",
-  "astroid/brain/brain_responses.py",
-  "astroid/brain/brain_scipy_signal.py",
-  "astroid/brain/brain_sqlalchemy.py",
-  "astroid/brain/brain_ssl.py",
-  "astroid/brain/brain_subprocess.py",
-  "astroid/brain/brain_threading.py",
-  "astroid/brain/brain_type.py",
-  "astroid/brain/brain_unittest.py",
-  "astroid/brain/brain_uuid.py",
-  "astroid/const.py",
-  "astroid/context.py",
-  "astroid/decorators.py",
-  "astroid/exceptions.py",
-  "astroid/interpreter/__init__.py",
-  "astroid/interpreter/_import/",
-  "astroid/interpreter/dunder_lookup.py",
-  "astroid/modutils.py",
-  "astroid/nodes/const.py",
-  "astroid/nodes/scoped_nodes/__init__.py",
-  "astroid/nodes/utils.py",
-  "astroid/transforms.py",
-  "astroid/typing.py",
-  "astroid/util.py",
-]
+files = [ "astroid" ]
 always_false = [
   "PY312_PLUS",
   "PY313_PLUS",
@@ -217,6 +164,60 @@ strict = true
 warn_redundant_casts = true
 warn_unreachable = true
 warn_unused_configs = false
+
+[[tool.mypy.overrides]]
+# Core modules with errors to fix. Remove a module from this list once it is clean.
+module = [
+  "astroid.arguments",
+  "astroid.bases",
+  "astroid.builder",
+  "astroid.constraint",
+  "astroid.filter_statements",
+  "astroid.helpers",
+  "astroid.inference_tip",
+  "astroid.interpreter.objectmodel",
+  "astroid.manager",
+  "astroid.nodes",
+  "astroid.nodes._base_nodes",
+  "astroid.nodes.as_string",
+  "astroid.nodes.node_classes",
+  "astroid.nodes.node_ng",
+  "astroid.nodes.scoped_nodes.mixin",
+  "astroid.nodes.scoped_nodes.scoped_nodes",
+  "astroid.nodes.scoped_nodes.utils",
+  "astroid.objects",
+  "astroid.protocols",
+  "astroid.raw_building",
+  "astroid.rebuilder",
+  "astroid.test_utils",
+]
+ignore_errors = true
+
+[[tool.mypy.overrides]]
+# Brain modules with errors to fix. Remove a module from this list once it is clean.
+module = [
+  "astroid.brain.brain_argparse",
+  "astroid.brain.brain_attrs",
+  "astroid.brain.brain_boto3",
+  "astroid.brain.brain_builtin_inference",
+  "astroid.brain.brain_dataclasses",
+  "astroid.brain.brain_functools",
+  "astroid.brain.brain_gi",
+  "astroid.brain.brain_multiprocessing",
+  "astroid.brain.brain_namedtuple_enum",
+  "astroid.brain.brain_numpy_ndarray",
+  "astroid.brain.brain_numpy_utils",
+  "astroid.brain.brain_qt",
+  "astroid.brain.brain_random",
+  "astroid.brain.brain_re",
+  "astroid.brain.brain_regex",
+  "astroid.brain.brain_signal",
+  "astroid.brain.brain_six",
+  "astroid.brain.brain_statistics",
+  "astroid.brain.brain_typing",
+  "astroid.brain.helpers",
+]
+ignore_errors = true
 
 [[tool.mypy.overrides]]
 # Importlib typeshed stubs do not include the private functions we use
@@ -234,10 +235,37 @@ ignore_missing_imports = true
 include = [ "astroid" ]
 # astroid modules share underscore-prefixed helpers on purpose.
 reportPrivateUsage = false
-# Files with errors to fix. Remove a file from this list once it is clean.
+# Files with errors to fix in strict mode. Remove a file from this list once it
+# is clean.
 exclude = [
+  # Core
+  "astroid/__init__.py",
   "astroid/arguments.py",
   "astroid/bases.py",
+  "astroid/builder.py",
+  "astroid/constraint.py",
+  "astroid/exceptions.py",
+  "astroid/filter_statements.py",
+  "astroid/helpers.py",
+  "astroid/interpreter/_import/spec.py",
+  "astroid/interpreter/_import/util.py",
+  "astroid/interpreter/objectmodel.py",
+  "astroid/manager.py",
+  "astroid/modutils.py",
+  "astroid/nodes/__init__.py",
+  "astroid/nodes/_base_nodes.py",
+  "astroid/nodes/as_string.py",
+  "astroid/nodes/node_classes.py",
+  "astroid/nodes/node_ng.py",
+  "astroid/nodes/scoped_nodes/mixin.py",
+  "astroid/nodes/scoped_nodes/scoped_nodes.py",
+  "astroid/nodes/scoped_nodes/utils.py",
+  "astroid/objects.py",
+  "astroid/protocols.py",
+  "astroid/raw_building.py",
+  "astroid/rebuilder.py",
+  "astroid/test_utils.py",
+  # Brain
   "astroid/brain/brain_argparse.py",
   "astroid/brain/brain_attrs.py",
   "astroid/brain/brain_boto3.py",
@@ -259,26 +287,8 @@ exclude = [
   "astroid/brain/brain_statistics.py",
   "astroid/brain/brain_typing.py",
   "astroid/brain/helpers.py",
-  "astroid/builder.py",
-  "astroid/constraint.py",
-  "astroid/filter_statements.py",
-  "astroid/helpers.py",
-  "astroid/interpreter/_import/spec.py",
-  "astroid/interpreter/objectmodel.py",
-  "astroid/manager.py",
-  "astroid/nodes/_base_nodes.py",
-  "astroid/nodes/as_string.py",
-  "astroid/nodes/node_classes.py",
-  "astroid/nodes/node_ng.py",
-  "astroid/nodes/scoped_nodes/mixin.py",
-  "astroid/nodes/scoped_nodes/scoped_nodes.py",
-  "astroid/nodes/scoped_nodes/utils.py",
-  "astroid/objects.py",
-  "astroid/protocols.py",
-  "astroid/raw_building.py",
-  "astroid/rebuilder.py",
-  "astroid/test_utils.py",
 ]
+typeCheckingMode = "strict"
 pythonVersion = "3.11"
 
 [tool.aliases]
