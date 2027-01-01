@@ -1,0 +1,6 @@
+The ``None`` elements of ``[None] * n`` are now uninferable, because such a list is
+created to be filled later. Inferring them as ``None`` caused false positives in
+pylint, for example for the items of ``random.sample``.
+
+Refs #3599
+Closes pylint-dev/pylint#9340

@@ -248,6 +248,10 @@ def const_infer_binary_op(
         yield not_implemented
 
 
+def _is_none(node: InferenceResult) -> bool:
+    return isinstance(node, nodes.Const) and node.value is None
+
+
 def _multiply_seq_by_int(
     self: _TupleListNodeT,
     opnode: nodes.AugAssign | nodes.BinOp,
@@ -262,10 +266,21 @@ def _multiply_seq_by_int(
         node.elts = [util.Uninferable]
         return node
     filtered_elts = (
-        util.safe_infer(elt, context) or util.Uninferable
+        (
+            elt
+            if isinstance(elt, nodes.Unknown)
+            else util.safe_infer(elt, context) or util.Uninferable
+        )
         for elt in self.elts
         if not isinstance(elt, util.UninferableBase)
     )
+    if isinstance(self, nodes.List):
+        # ``[None] * n`` creates a list to fill later, so the value of its
+        # elements when they are used is unknown.
+        filtered_elts = (
+            node_classes.UNATTACHED_UNKNOWN if _is_none(elt) else elt
+            for elt in filtered_elts
+        )
     node.elts = list(filtered_elts) * value
     return node
 

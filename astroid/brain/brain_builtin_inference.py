@@ -304,6 +304,10 @@ def _container_generic_transform(
             for element in arg.elts:
                 if not element:
                     continue
+                if isinstance(element, nodes.Unknown):
+                    # Keep it, so that the number of elements is right
+                    elts.append(element)
+                    continue
                 inferred = util.safe_infer(element, context=context)
                 if inferred:
                     evaluated_object = nodes.EvaluatedObject(
