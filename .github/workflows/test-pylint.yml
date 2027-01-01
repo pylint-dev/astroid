@@ -2,6 +2,10 @@ name: Test pylint
 
 on:
   pull_request:
+    paths:
+      - "astroid/**"
+      - "pyproject.toml"
+      - ".github/workflows/test-pylint.yml"
 
 permissions:
   contents: read
