@@ -1438,6 +1438,40 @@ class ClassNodeTest(ModuleLoader, unittest.TestCase):
         self.assertIn("object", ancestors)
         self.assertIn("JJJ", ancestors)
 
+    def test_class_type_does_not_recurse_through_cls(self) -> None:
+        """Finding the type of a class can lead back to the same class.
+
+        Here the base of ``Child`` depends on ``isinstance(item, type)``, and
+        ``item`` can be ``cls`` from ``Child.patch``. Knowing what ``cls`` is
+        needs the type of ``Child`` again. Each lap used to start over, until
+        the stack ran out, and PyPy then crashed with a ``TypeError``.
+        """
+        code = """
+            class Fruit:
+                pass
+
+            class Basket:
+                fruit = Fruit
+
+            def pick(item):
+                if isinstance(item, type):
+                    return item
+                return None
+
+            class Child(pick(Basket.fruit)):
+                def patch(cls):
+                    Basket.fruit = cls
+        """
+        with patch(
+            "astroid.nodes.scoped_nodes.scoped_nodes._is_metaclass",
+            wraps=_is_metaclass,
+        ) as is_metaclass:
+            module = builder.parse(code)
+        child = module["Child"]
+        assert child.type == "class"
+        checked = [call.args[0] for call in is_metaclass.call_args_list]
+        assert checked.count(child) == 1
+
     def test_no_infinite_metaclass_loop_with_redefine(self) -> None:
         ast_nodes = builder.extract_node("""
             import datetime
