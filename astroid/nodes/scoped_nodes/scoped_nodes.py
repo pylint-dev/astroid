@@ -500,6 +500,7 @@ class Module(LocalsDictNodeNG):
                 package_name = self.name.rsplit(".", level)[0]
             elif (
                 self.path
+                and "." not in self.name
                 and not os.path.exists(os.path.dirname(self.path[0]) + "/__init__.py")
                 and os.path.exists(
                     os.path.dirname(self.path[0]) + "/" + modname.split(".")[0]
