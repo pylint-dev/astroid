@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from astroid.typing import InferenceResult
 
 ENUM_QNAME: Final[str] = "enum.Enum"
+NAMEDTUPLE_QNAME: Final[str] = "collections.namedtuple"
 TYPING_NAMEDTUPLE_QUALIFIED: Final = {
     "typing.NamedTuple",
     "typing_extensions.NamedTuple",
@@ -353,6 +354,25 @@ def _check_namedtuple_attributes(typename, attributes, rename=False):
     # </snippet>
 
     return attributes
+
+
+def infer_collections_namedtuple(
+    node: nodes.Call, context: InferenceContext | None = None
+) -> Iterator[nodes.ClassDef]:
+    """Infer a collections.namedtuple(...) call."""
+    # Raise `UseInferenceDefault` if `node` is a call to a user-defined namedtuple.
+    try:
+        inferred = list(node.func.infer(context))
+    except InferenceError as exc:
+        raise UseInferenceDefault from exc
+
+    if not any(
+        isinstance(item, nodes.FunctionDef) and item.qname() == NAMEDTUPLE_QNAME
+        for item in inferred
+    ):
+        raise UseInferenceDefault
+
+    return infer_named_tuple(node, context)
 
 
 def infer_enum(
@@ -793,7 +813,7 @@ def _is_enum_subclass(cls: nodes.ClassDef) -> bool:
 
 def register(manager: AstroidManager) -> None:
     manager.register_transform(
-        nodes.Call, inference_tip(infer_named_tuple), _looks_like_namedtuple
+        nodes.Call, inference_tip(infer_collections_namedtuple), _looks_like_namedtuple
     )
     manager.register_transform(nodes.Call, inference_tip(infer_enum), _looks_like_enum)
     manager.register_transform(
