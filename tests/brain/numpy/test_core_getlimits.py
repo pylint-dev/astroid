@@ -53,10 +53,6 @@ class TestBrainNumpyCoreGetlimits:
         assert isinstance(finfo[0], Instance)
         assert finfo[0].getattr(name)
 
-    @pytest.mark.skipif(
-        HAS_NUMPY and numpy.lib.NumpyVersion(numpy.__version__) < "2.4.0",
-        reason="NumPy sets the finfo constants in C since 2.4.",
-    )
     def test_brain_covers_every_constant_numpy_sets(self) -> None:
         """The public attributes of a finfo instance are known to astroid."""
         node = builder.extract_node("""
