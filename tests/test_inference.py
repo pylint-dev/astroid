@@ -2502,6 +2502,30 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         for node, final_value in zip(ast, final_values):
             assert node.targets[0].inferred()[0].as_string() == final_value
 
+    def test_dict_inference_unpack_large_literal(self) -> None:
+        """Literal items should not exhaust the budget before the final override."""
+        defaults = {f"key{i}": i for i in range(64)}
+        node = extract_node(f"{{'key0': -1, **{defaults!r}, 'key1': 42}}")
+        inferred = next(node.infer())
+        assert isinstance(inferred, nodes.Dict)
+        defaults["key1"] = 42
+        assert [(k.value, v.value) for k, v in inferred.items] == list(defaults.items())
+
+    def test_dict_lookup_after_large_unpack(self) -> None:
+        """Looking past the unpacked keys should leave budget for the result."""
+        defaults = {f"key{i}": i for i in range(128)}
+        lookup = extract_node(f"{{**{defaults!r}, 'retries': 3}}['retries']")
+        assert next(lookup.infer()).value == 3
+
+    def test_dict_inference_unpack_constant_with_inference_tip(self) -> None:
+        """A transform can override even a literal key or value."""
+        node = extract_node("{**{}, 'key': 1}")
+        key, value = node.items[1]
+        inference_tip(lambda node, context=None: iter([nodes.Const("other")]))(key)
+        inference_tip(lambda node, context=None: iter([nodes.Const(2)]))(value)
+        assert node.getitem(nodes.Const("other")) is value
+        self.assertInferDict(node, {"other": 2})
+
     def test_dict_inference_ambiguous_value_with_unpack(self) -> None:
         """A value with several possible results does not make the whole dict fail.
 
