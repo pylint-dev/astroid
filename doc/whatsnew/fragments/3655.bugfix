@@ -1,0 +1,6 @@
+``collections.deque`` instances no longer infer ``maxlen`` as ``0`` or
+``rotate()``/``reverse()`` as returning a value; the brain mock now
+matches the runtime, where ``maxlen`` defaults to ``None`` and both
+methods work in place.
+
+Refs #3655
