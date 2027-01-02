@@ -2897,3 +2897,18 @@ def test_chained_attribute_parent_pointer() -> None:
     assert isinstance(inner_attr, nodes.Attribute)
     assert inner_attr.attrname == "tags"
     assert inner_attr.parent is outer_attr
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "f'{ {a: 1}}'",
+        "f'{ {a, b}}'",
+        "f'{ {k: 1 for k in b}!r}'",
+        "f'{ {a for a in b}:>3}'",
+        "f'{(lambda: 1)}'",
+        "f'{(lambda x: x)!r}'",
+    ],
+)
+def test_fstring_as_string_braces_and_lambda(code) -> None:
+    assert astroid.extract_node(code).as_string() == code

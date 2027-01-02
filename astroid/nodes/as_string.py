@@ -361,6 +361,12 @@ class AsStringVisitor:
 
     def visit_formattedvalue(self, node: nodes.FormattedValue) -> str:
         result = node.value.accept(self)
+        if isinstance(node.value, nodes.Lambda):
+            # A bare ":" would start the format spec
+            result = f"({result})"
+        elif result.startswith("{"):
+            # "{{" would be a literal brace
+            result = f" {result}"
         if node.conversion and node.conversion >= 0:
             # e.g. if node.conversion == 114: result += "!r"
             result += "!" + chr(node.conversion)

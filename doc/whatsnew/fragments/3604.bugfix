@@ -1,0 +1,4 @@
+Fix ``as_string()`` for f-string expressions that are a dict, a set or a lambda.
+The output was literal text or invalid syntax.
+
+Refs #3604
