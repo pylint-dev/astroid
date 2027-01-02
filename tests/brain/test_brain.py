@@ -2120,6 +2120,25 @@ def test_http_status_brain_iterable() -> None:
     assert inferred.getattr("__iter__")
 
 
+def test_http_status_brain_category_properties() -> None:
+    """The status class category properties added in Python 3.11 are known."""
+    node = astroid.extract_node("""
+    import http
+    http.HTTPStatus.OK.is_server_error  #@
+    """)
+    assert next(node.infer()).value is True
+
+    node = astroid.extract_node("""
+    from dataclasses import dataclass
+    from http import HTTPStatus
+    @dataclass
+    class Base:
+        status: HTTPStatus
+    Base().status.is_informational  #@
+    """)
+    assert next(node.infer()).value is True
+
+
 def test_oserror_model() -> None:
     node = astroid.extract_node("""
     try:

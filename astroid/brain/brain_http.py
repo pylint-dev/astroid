@@ -40,6 +40,21 @@ def _http_transform() -> nodes.Module:
         @property
         def description(self):
             return ""
+        @property
+        def is_informational(self):
+            return True
+        @property
+        def is_success(self):
+            return True
+        @property
+        def is_redirection(self):
+            return True
+        @property
+        def is_client_error(self):
+            return True
+        @property
+        def is_server_error(self):
+            return True
 
         # informational
         CONTINUE = _HTTPStatus(100, 'Continue', 'Request received, please continue')

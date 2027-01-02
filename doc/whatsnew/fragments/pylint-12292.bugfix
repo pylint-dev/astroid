@@ -1,0 +1,6 @@
+Add the ``HTTPStatus`` category properties (``is_informational``, ``is_success``,
+``is_redirection``, ``is_client_error`` and ``is_server_error``) to the ``http``
+brain. Accessing them on an ``HTTPStatus`` instance no longer raised a false
+``no-member`` message.
+
+Refs pylint-dev/pylint#12292
