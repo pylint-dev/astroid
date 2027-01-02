@@ -4,14 +4,13 @@
 
 from __future__ import annotations
 
+import textwrap
 from typing import TYPE_CHECKING
 
-from astroid.bases import BoundMethod
 from astroid.brain.helpers import register_module_extender
 from astroid.builder import parse
 from astroid.exceptions import InferenceError
 from astroid.manager import AstroidManager
-from astroid.nodes.scoped_nodes import FunctionDef
 from astroid.util import UninferableBase
 
 if TYPE_CHECKING:
@@ -19,11 +18,12 @@ if TYPE_CHECKING:
 
 
 def _multiprocessing_transform() -> nodes.Module:
-    module = parse("""
+    code = textwrap.dedent("""
     from multiprocessing.managers import SyncManager
     def Manager():
         return SyncManager()
     """)
+    module = parse(code)
     # Multiprocessing uses a getattr lookup inside contexts,
     # in order to get the attributes they need. Since it's extremely
     # dynamic, we use this approach to fake it.
@@ -41,18 +41,19 @@ def _multiprocessing_transform() -> nodes.Module:
     if isinstance(context, UninferableBase) or isinstance(base, UninferableBase):
         return module
 
-    for node in (context, base):
-        for key, value in node.locals.items():
-            if key.startswith("_"):
-                continue
-
-            value = value[0]
-            if isinstance(value, FunctionDef):
-                # We need to rebound this, since otherwise
-                # it will have an extra argument (self).
-                value = BoundMethod(value, node)
-            module[key] = value
-    return module
+    # Assign the attributes here instead of reusing the nodes of
+    # multiprocessing.context: the locals of a module must belong to it.
+    names = {key for ctx in (context, base) for key in ctx.locals}
+    code += (
+        "from multiprocessing.context import DefaultContext as _DefaultContext\n"
+        "_default_context = _DefaultContext()\n"
+    )
+    code += "".join(
+        f"{name} = _default_context.{name}\n"
+        for name in sorted(names)
+        if not name.startswith("_")
+    )
+    return parse(code)
 
 
 def _multiprocessing_managers_transform() -> nodes.Module:

@@ -39,6 +39,23 @@ class MultiprocessingBrainTest(unittest.TestCase):
         cpu_count = next(module.igetattr("cpu_count"))
         self.assertIsInstance(cpu_count, astroid.BoundMethod)
 
+    def test_module_attributes_belong_to_module(self) -> None:
+        # pyreverse crashed visiting nodes of multiprocessing.context found in
+        # the locals of multiprocessing, pylint-dev/pylint#12386
+        module = AstroidManager().ast_from_module_name("multiprocessing")
+        for name, values in module.locals.items():
+            for value in values:
+                self.assertNotEqual(value.root().name, "multiprocessing.context", name)
+
+    def test_default_context_method_overrides(self) -> None:
+        module = AstroidManager().ast_from_module_name("multiprocessing")
+        for name in ("get_context", "get_start_method", "set_start_method"):
+            inferred = list(module.igetattr(name))
+            self.assertEqual(
+                [method.qname() for method in inferred],
+                [f"multiprocessing.context.DefaultContext.{name}"],
+            )
+
     def test_module_name(self) -> None:
         module = builder.extract_node("""
         import multiprocessing
