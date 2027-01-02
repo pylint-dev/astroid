@@ -64,19 +64,37 @@ _FORMAT_SPEC_SIZE = re.compile(
 MAX_FORMATTED_SIZE = 10**8
 
 
+def format_spec_size_estimate(format_spec: str) -> int:
+    """Return the larger width or precision specified in a format spec, or 0.
+
+    Used to avoid materializing oversized strings while inferring format
+    expressions such as ``"{:>2000000000}".format("x")`` or ``f"{1.5:.2e9f}"``.
+    """
+    # Every group in _FORMAT_SPEC_SIZE is optional, so match is never None.
+    match = _FORMAT_SPEC_SIZE.match(format_spec)
+    assert match is not None
+    return max(
+        (int(size) for size in match.group("width", "precision") if size is not None),
+        default=0,
+    )
+
+
+def format_spec_width(format_spec: str) -> int:
+    """Return the minimum width specified in a format spec, or 0."""
+    # Every group in _FORMAT_SPEC_SIZE is optional, so match is never None.
+    match = _FORMAT_SPEC_SIZE.match(format_spec)
+    assert match is not None
+    width = match.group("width")
+    return int(width) if width is not None else 0
+
+
 def format_spec_too_large(format_spec: str) -> bool:
     """Whether a format spec asks for an oversized width or precision.
 
     Used to avoid materializing a multi-gigabyte string while inferring a tiny
     literal such as ``"{:>2000000000}".format("x")`` or ``f"{1.5:.2e9f}"``.
     """
-    # Every group in _FORMAT_SPEC_SIZE is optional, so match is never None.
-    match = _FORMAT_SPEC_SIZE.match(format_spec)
-    assert match is not None
-    return any(
-        size is not None and int(size) > MAX_FORMATTED_SIZE
-        for size in match.group("width", "precision")
-    )
+    return format_spec_size_estimate(format_spec) > MAX_FORMATTED_SIZE
 
 
 class BadOperationMessage:

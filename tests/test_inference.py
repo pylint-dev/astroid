@@ -8096,6 +8096,124 @@ def test_str_format_oversized_width_uninferable(code: str) -> None:
 @pytest.mark.parametrize(
     "code",
     [
+        """f'{"a":>60}{"b":>60}'""",
+        """f'{"a":>{f"{60}"}}{"b":>60}'""",
+        "s = 'a' * 60\nf'{s}{s}'",
+        "f'{\"" + "a" * 101 + "\"}'",
+        "f'{\"" + "a" * 101 + "\"}x'",
+        """f'{"a":>1}{"b":>60}{"c":>60}'""",
+        """'{:>60}{:>60}'.format('a', 'b')""",
+        "'{0}{0}'.format('a' * 60)",
+        """'{:>{}}{:>{}}'.format('a', 60, 'b', 60)""",
+        """'{:>{}}'.format('a', 200)""",
+        "'" + "a" * 101 + "{}'".format("{}") + ".format('b')",
+        """'{:>{}}{:>{}}'.format('a', 40, 'b', 61)""",
+        """'{0}{}'.format('a', 'b')""",
+        """'{}{0}'.format('a', 'b')""",
+        """'{:{{{{{{}}}}}}'.format('a', 1)""",
+        "'%60s%60s' % ('a', 'b')",
+        "'%(x)s%(x)s' % {'x': 'a' * 60}",
+        "'%.60f%.60f' % (1.0, 2.0)",
+        "'" + "a" * 101 + "%s' % 'b'",
+        "'" + "a" * 100 + "%%' % ()",
+        "'%*s%*s' % (60, 'a', 60, 'b')",
+        "'%.*f%.*f' % (60, 1.0, 60, 2.0)",
+        "b'%(x)s%(x)s' % {b'x': b'a' * 60}",
+        "'%((x))60s%((x))60s' % {'(x)': 'a'}",
+    ],
+)
+def test_aggregate_formatted_string_size_cap_uninferable(code: str) -> None:
+    """Aggregate output across fields or repeated args must stay Uninferable."""
+    from unittest import mock
+
+    from astroid import protocols
+    from astroid.brain import brain_builtin_inference as bbi
+
+    with (
+        mock.patch.object(util, "MAX_FORMATTED_SIZE", 100),
+        mock.patch.object(protocols, "_MAX_INFERRED_SIZE", 100),
+        mock.patch.object(bbi, "_MAX_FORMAT_FIELD_SIZE", 100),
+    ):
+        node = _extract_single_node(code)
+        assert list(node.infer()) == [util.Uninferable]
+
+
+@pytest.mark.parametrize(
+    "code, expected_len",
+    [
+        ("""f'{"a":>50}{"b":>50}'""", 100),
+        ("""f'{"a":.60}{"b":.60}'""", 2),
+        ("""'{:>{}}{:>{}}'.format('a', 50, 'b', 50)""", 100),
+        ("""'{:.60}{:.60}'.format('a', 'b')""", 2),
+        ("""'{0}{1}'.format('a' * 50, 'b' * 50)""", 100),
+        ("""'{}{}'.format('a' * 50, 'b' * 50)""", 100),
+        ("""'{0}{0}'.format('a' * 50)""", 100),
+        ("""'{x}{x}'.format(x='a' * 50)""", 100),
+        ("'%50s%50s' % ('a', 'b')", 100),
+        ("'%.60s%.60s' % ('a', 'b')", 2),
+        ("'%(x)s%(y)s' % {'x': 'a' * 50, 'y': 'b' * 50}", 100),
+        ("'%%' % ()", 1),
+        ("'%*s' % (-10, 'a')", 10),
+        ("'%.*s' % (5, 'abcdef')", 5),
+        ("'%s' % ('a' * 100)", 100),
+    ],
+)
+def test_aggregate_formatted_string_within_cap(code: str, expected_len: int) -> None:
+    """Outputs at or below the cap and truncated string precision still infer."""
+    from unittest import mock
+
+    from astroid import protocols
+    from astroid.brain import brain_builtin_inference as bbi
+
+    with (
+        mock.patch.object(util, "MAX_FORMATTED_SIZE", 100),
+        mock.patch.object(protocols, "_MAX_INFERRED_SIZE", 100),
+        mock.patch.object(bbi, "_MAX_FORMAT_FIELD_SIZE", 100),
+    ):
+        node = _extract_single_node(code)
+        inferred = next(node.infer())
+        assert isinstance(inferred, nodes.Const)
+        assert len(inferred.value) == expected_len
+
+
+def test_str_format_aggregate_total_check_after_formatting() -> None:
+    """Numeric expansion exceeding the remaining budget is caught post-format."""
+    from unittest import mock
+
+    from astroid import protocols
+    from astroid.brain import brain_builtin_inference as bbi
+
+    with (
+        mock.patch.object(util, "MAX_FORMATTED_SIZE", 20),
+        mock.patch.object(protocols, "_MAX_INFERRED_SIZE", 20),
+        mock.patch.object(bbi, "_MAX_FORMAT_FIELD_SIZE", 20),
+    ):
+        node = _extract_single_node("'{} {}'.format(1234567890, 1234567890)")
+        assert next(node.infer()) is util.Uninferable
+
+
+def test_old_style_format_missing_mapping_key_and_unclosed_paren() -> None:
+    """Missing dict keys and malformed mapping keys fall through safely."""
+    from unittest import mock
+
+    from astroid import protocols
+
+    with mock.patch.object(protocols, "_MAX_INFERRED_SIZE", 100):
+        missing = _extract_single_node("'%(missing)s' % {'other': 'a'}")
+        assert next(missing.infer()) is util.Uninferable
+        unclosed = _extract_single_node("'%(x' % {'x': 'a'}")
+        assert next(unclosed.infer()) is util.Uninferable
+
+
+def test_str_format_excessive_nesting_uninferable() -> None:
+    """Deeply nested format specs hit the recursion bound and stay Uninferable."""
+    node = _extract_single_node("'{:{:{}}}'.format('a', 'b', 'c')")
+    assert next(node.infer()) is util.Uninferable
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
         '"{".format()',
         '"}{".format()',
     ],
