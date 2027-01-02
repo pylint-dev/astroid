@@ -1,0 +1,9 @@
+Stop importing a package while looking up one of its submodules. The frozen module
+check asked ``importlib.util.find_spec`` for the dotted name, which imports the
+parent, so a package in the analysed project that shares its name with a standard
+library module (``test``, ``code``, ``xmlrpc``, ...) was executed as soon as a
+missing name was looked up in it. A standard library module that cannot be
+imported on the current platform, like ``multiprocessing.popen_fork`` on Windows,
+was executed the same way and crashed the lint.
+
+Refs #2684
