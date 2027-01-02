@@ -652,6 +652,11 @@ class BuilderTest(unittest.TestCase):
                 def own_prop(self, value):
                     pass
 
+                @property
+                def ro_prop(self):
+                    return "ro"
+
+                alias_prop = ro_prop
                 call_prop = property(lambda self: "call")
 
                 @abc.abstractproperty
@@ -691,6 +696,7 @@ class BuilderTest(unittest.TestCase):
                 def assign_all(self, value):
                     self.real_attr = value
                     self.own_prop = value
+                    self.alias_prop = value
                     self.call_prop = value
                     self.abs_prop = value
                     self.enum_prop = value
@@ -713,6 +719,7 @@ class BuilderTest(unittest.TestCase):
         child = mod["Child"]
         for prop_name in (
             "own_prop",
+            "alias_prop",
             "call_prop",
             "abs_prop",
             "enum_prop",
