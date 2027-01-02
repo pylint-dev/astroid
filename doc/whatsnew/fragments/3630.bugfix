@@ -1,0 +1,4 @@
+``self._name_`` and ``self._value_`` are now known attributes in the methods of an ``Enum``.
+This fixes a false positive ``no-member`` in pylint.
+
+Refs #3630

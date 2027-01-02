@@ -337,6 +337,64 @@ class EnumBrainTest(unittest.TestCase):
         next(i_value.infer())
         next(c_value.infer())
 
+    def test_enum_sunder_name_and_value_on_self(self) -> None:
+        """The ``_name_`` and ``_value_`` attributes exist on an arbitrary member."""
+        name, value = builder.extract_node("""
+        from enum import Enum
+        class Color(Enum):
+            RED = 1
+            def method(self):
+                self._name_ #@
+                self._value_ #@
+        """)
+        inferred_name = name.inferred()
+        assert len(inferred_name) == 1
+        assert inferred_name[0].pytype() == "builtins.str"
+        assert value.inferred() == [util.Uninferable]
+
+    def test_enum_sunder_value_with_augmented_assignment(self) -> None:
+        """An augmented assignment uses ``_value_``, it does not define it."""
+        node = builder.extract_node("""
+        from enum import Enum
+        class Color(Enum): #@
+            RED = 1
+            def method(self):
+                self._value_ += 1
+        """)
+        assert "_value_" in node.instance_attrs
+        assert "_value_" in node.locals
+
+    def test_enum_sunder_value_defined_in_mixin_is_kept(self) -> None:
+        """A definition of ``_value_`` in a mixin is not replaced."""
+        value = builder.extract_node("""
+        from enum import Enum
+        class Mixin:
+            @property
+            def _value_(self):
+                return 5
+        class Color(Mixin, Enum):
+            RED = 1
+            def method(self):
+                self._value_ #@
+        """)
+        assert [node.value for node in value.inferred()] == [5]
+
+    def test_enum_sunder_value_annotation_is_not_a_definition(self) -> None:
+        """An annotation of ``_value_`` declares its type, it is not a member."""
+        base_value, value = builder.extract_node("""
+        from enum import Enum
+        class Base(Enum):
+            _value_: int
+            def base_method(self):
+                self._value_ #@
+        class Color(Base):
+            RED = 1
+            def method(self):
+                self._value_ #@
+        """)
+        assert base_value.inferred() == [util.Uninferable]
+        assert value.inferred() == [util.Uninferable]
+
     def test_enum_name_property_has_docstring(self) -> None:
         code = """
         from enum import Enum
