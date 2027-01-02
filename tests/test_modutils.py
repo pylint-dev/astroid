@@ -355,6 +355,48 @@ def test_modpath_from_file_with_namespace_package_outside_sys_path(
     ]
 
 
+@pytest.mark.parametrize(
+    "packages",
+    [
+        pytest.param(["email", "subpackage"], id="imported"),
+        pytest.param(["time", "subpackage"], id="builtin"),
+        pytest.param(["time", "namespace", "subpackage"], id="nested-in-builtin"),
+    ],
+)
+def test_modpath_from_file_with_namespace_package_named_like_module(
+    packages: list[str], tmp_path: Path
+) -> None:
+    """A namespace package named like an imported or a builtin module is resolved.
+
+    Only the directory it is resolved from counts, not the module found in
+    sys.modules or among the builtin modules.
+    """
+    subpackage = tmp_path.joinpath(*packages)
+    subpackage.mkdir(parents=True)
+    (subpackage / "__init__.py").touch()
+    module = subpackage / "module.py"
+    module.touch()
+
+    assert modutils.modpath_from_file(str(module), [str(tmp_path)]) == [
+        *packages,
+        "module",
+    ]
+
+
+def test_is_namespace_in_namespace_package_not_imported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A namespace package in a namespace package that is not imported is found.
+
+    Without a path, the spec of the inner package needs its parent in sys.modules.
+    """
+    # is_namespace() caches its results, so the name is unique to this test.
+    (tmp_path / "astroid_outer_namespace" / "inner").mkdir(parents=True)
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    assert util.is_namespace("astroid_outer_namespace.inner")
+
+
 class LoadModuleFromPathTest(resources.SysPathSetup, unittest.TestCase):
     def test_do_not_load_twice(self) -> None:
         modutils.load_module_from_modpath(["data", "lmfp", "foo"])
