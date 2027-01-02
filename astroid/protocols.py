@@ -750,14 +750,14 @@ def _resolve_assignment_parts(parts, assign_path, context):
             try:
                 assigned, _ = part.items[index]
             except IndexError:
-                return
+                continue
 
         elif hasattr(part, "getitem"):
             index_node = nodes.Const(index)
             try:
                 assigned = part.getitem(index_node, context)
             except (AstroidTypeError, AstroidIndexError):
-                return
+                continue
 
         if not assigned:
             return

@@ -1,0 +1,6 @@
+When unpacking a variable that can be either ``None`` or a tuple, Astroid
+now infers the tuple elements even if it encounters ``None`` first.
+This also applies when an earlier sequence or dictionary is too short.
+
+Refs #3643
+Refs pylint-dev/pylint#10113

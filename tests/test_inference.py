@@ -5839,6 +5839,23 @@ def test_cannot_infer_call_result_for_builtin_methods() -> None:
     assert result is util.Uninferable
 
 
+@pytest.mark.parametrize("invalid", ["None", "()", "{}"])
+def test_unpack_after_invalid_alternative(invalid: str) -> None:
+    node = extract_node(f"""
+    def unpack(condition):
+        if condition:
+            pair = {invalid}
+        else:
+            pair = ("value", 1)
+        name, _ = pair
+        name  #@
+    """)
+    assert isinstance(node, nodes.Name)
+    (inferred,) = node.infer()
+    assert isinstance(inferred, nodes.Const)
+    assert inferred.value == "value"
+
+
 def test_unpack_dicts_in_assignment() -> None:
     ast_nodes = extract_node("""
     a, b = {1:2, 2:3}
