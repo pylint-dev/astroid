@@ -146,8 +146,8 @@ def _numpy_ndarray_source() -> str:
         def put(self, indices, values, mode='raise'): return None
         def ravel(self, order='C'): return np.ndarray([0, 0])
         def repeat(self, repeats, axis=None): return np.ndarray([0, 0])
-        def reshape(self, shape, order='C'): return np.ndarray([0, 0])
-        def resize(self, new_shape, refcheck=True): return None
+        def reshape(self, *shape, order='C', copy=None): return np.ndarray([0, 0])
+        def resize(self, *new_shape, refcheck=True): return None
         def round(self, decimals=0, out=None): return np.ndarray([0, 0])
         def searchsorted(self, v, side='left', sorter=None): return np.ndarray([0, 0])
         def setfield(self, val, dtype, offset=0): return None

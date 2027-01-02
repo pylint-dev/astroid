@@ -4,6 +4,8 @@
 
 import unittest
 
+import pytest
+
 try:
     import numpy  # pylint: disable=unused-import
 
@@ -189,6 +191,26 @@ class NumpyBrainNdarrayTest(unittest.TestCase):
         cls_node = node.inferred()[0]
         self.assertIsInstance(cls_node, nodes.ClassDef)
         self.assertEqual(cls_node.name, "ndarray")
+
+
+@pytest.mark.parametrize(
+    "method, arguments",
+    [
+        ("reshape", "self, *shape, order='C', copy=None"),
+        ("resize", "self, *new_shape, refcheck=True"),
+    ],
+)
+def test_ndarray_shape_as_separate_arguments(method: str, arguments: str) -> None:
+    """``reshape(3, 4)`` is as good as ``reshape((3, 4))``, also with a keyword.
+
+    The arguments are those of ``inspect.signature(numpy.ndarray.reshape)``.
+    Regression test for https://github.com/pylint-dev/pylint/issues/7883
+    """
+    node = builder.extract_node(f"""
+    import numpy
+    numpy.ndarray((3, 4)).{method}
+    """)
+    assert next(node.infer()).args.format_args() == arguments
 
 
 def test_ndarray_class_is_built_once() -> None:
