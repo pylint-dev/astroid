@@ -4657,6 +4657,197 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         """)
         assert not isinstance(next(node.infer()), Instance)
 
+    def test_eager_method_annotation_uses_class_scope(self) -> None:
+        """Annotations in a class body see earlier class attributes.
+
+        Regression for pylint-dev/pylint#8659. The setter annotation is
+        evaluated against the property, not the imported module.
+        """
+        module = parse(textwrap.dedent("""
+                import datetime
+
+                def module_level(value: datetime.datetime) -> datetime.datetime:
+                    return value
+
+                class RtcDriver:
+                    def __init__(self):
+                        self._datetime = datetime.datetime.now()
+
+                    @property
+                    def datetime(self) -> datetime.datetime:
+                        return datetime.datetime.now()
+
+                    @datetime.setter
+                    def datetime(self, date_time: datetime.datetime) -> None:
+                        self._datetime = date_time
+
+                    def covered(
+                        self,
+                        date_time: datetime.datetime,
+                        /,
+                        other: datetime.datetime,
+                        *args: datetime.datetime,
+                        kw: datetime.datetime,
+                        **kwargs: datetime.datetime,
+                    ) -> datetime.datetime:
+                        return date_time
+
+                    def parameter_name(self, value: value):
+                        return value
+
+                class Normal:
+                    def method(self, value: datetime.datetime) -> datetime.datetime:
+                        return value
+
+                class Bare:
+                    def method(self):
+                        return datetime.datetime.now()
+                """))
+        driver = module["RtcDriver"]
+        getter = driver.locals["datetime"][0]
+        setter = driver.locals["datetime"][1]
+        self.assertIsInstance(next(getter.returns.expr.infer()), nodes.Module)
+        # The method body still sees the imported module, not the property.
+        body_name = next(
+            name
+            for name in getter.body[0].nodes_of_class(nodes.Name)
+            if name.name == "datetime"
+        )
+        self.assertIsInstance(next(body_name.infer()), nodes.Module)
+
+        inferred = next(setter.args.annotations[1].expr.infer())
+        self.assertIsInstance(inferred, objects.Property)
+        self.assertFalse(inferred.is_abstract())
+        with self.assertRaises(NotFoundError):
+            inferred.getattr("datetime")
+        inferred.getattr("setter")
+
+        covered = driver["covered"]
+        covered_names = [
+            covered.args.posonlyargs_annotations[1].expr,
+            covered.args.annotations[0].expr,
+            covered.args.varargannotation.expr,
+            covered.args.kwonlyargs_annotations[0].expr,
+            covered.args.kwargannotation.expr,
+            covered.returns.expr,
+        ]
+        for name in covered_names:
+            # Later methods see the class attribute, not the imported module.
+            self.assertNotIsInstance(next(name.infer()), nodes.Module)
+
+        with self.assertRaises(InferenceError):
+            next(driver["parameter_name"].args.annotations[1].infer())
+
+        normal_name = module["Normal"]["method"].args.annotations[1].expr
+        self.assertIsInstance(next(normal_name.infer()), nodes.Module)
+
+        module_level_name = module["module_level"].args.annotations[0].expr
+        self.assertIsInstance(next(module_level_name.infer()), nodes.Module)
+
+        bare_name = next(
+            name
+            for name in module["Bare"]["method"].nodes_of_class(nodes.Name)
+            if name.name == "datetime"
+        )
+        self.assertIsInstance(next(bare_name.infer()), nodes.Module)
+
+    @unittest.skipUnless(PY312_PLUS, "PEP 695 requires Python 3.12")
+    def test_eager_annotation_still_sees_type_params(self) -> None:
+        module = parse(textwrap.dedent("""
+                class Generic:
+                    def method[T](self, value: T) -> T:
+                        return value
+
+                class ClassParam[T]:
+                    def method(self, value: T) -> T:
+                        return value
+                """))
+        method_param = next(module["Generic"]["method"].args.annotations[1].infer())
+        self.assertIsInstance(method_param, nodes.TypeVar)
+        class_param = next(module["ClassParam"]["method"].args.annotations[1].infer())
+        self.assertIsInstance(class_param, nodes.TypeVar)
+
+    def test_postponed_annotation_keeps_function_scope(self) -> None:
+        module = parse(textwrap.dedent("""
+                from __future__ import annotations
+                import datetime
+
+                class RtcDriver:
+                    @property
+                    def datetime(self) -> datetime.datetime:
+                        return datetime.datetime.now()
+
+                    @datetime.setter
+                    def datetime(self, date_time: datetime.datetime) -> None:
+                        self._datetime = date_time
+                """))
+        setter = module["RtcDriver"].locals["datetime"][1]
+        inferred = next(setter.args.annotations[1].expr.infer())
+        self.assertIsInstance(inferred, nodes.Module)
+
+    def test_property_abstractness_follows_getter(self) -> None:
+        module = parse(textwrap.dedent("""
+                from abc import abstractmethod
+
+                class Clock:
+                    @property
+                    @abstractmethod
+                    def datetime(self):
+                        pass
+
+                    @datetime.setter
+                    def datetime(self, value: datetime.missing) -> None:
+                        pass
+                """))
+        setter = module["Clock"].locals["datetime"][1]
+        inferred = next(setter.args.annotations[1].expr.infer())
+        self.assertIsInstance(inferred, objects.Property)
+        self.assertTrue(inferred.is_abstract())
+
+    def test_property_fdel_ignores_similar_names(self) -> None:
+        """The deleter of ``max`` is not the deleter of ``x``."""
+        node = extract_node("""
+        class A:
+            @property
+            def x(self): return 1
+            @property
+            def max(self): return 2
+            @max.deleter
+            def max(self): pass
+        A.x.fdel #@
+        """)
+        inferred = next(node.infer())
+        self.assertIsInstance(inferred, nodes.Const)
+        self.assertIsNone(inferred.value)
+
+    def test_property_fdel_is_none_without_deleter(self) -> None:
+        module = parse(textwrap.dedent("""
+                class ReadOnly:
+                    @property
+                    def size(self):
+                        return 1
+
+                class ReadWrite:
+                    marker = 1
+
+                    @property
+                    def size(self):
+                        return 1
+
+                    @size.deleter
+                    def size(self):
+                        pass
+                """))
+        read_only = next(module["ReadOnly"].locals["size"][0].infer())
+        missing = read_only.getattr("fdel")[0]
+        self.assertIsInstance(missing, nodes.Const)
+        self.assertIsNone(missing.value)
+
+        read_write = next(module["ReadWrite"].locals["size"][0].infer())
+        deleter = read_write.getattr("fdel")[0]
+        self.assertIsInstance(deleter, nodes.FunctionDef)
+        self.assertEqual(deleter.name, "size")
+
     def test_delayed_attributes_without_slots(self) -> None:
         ast_node = extract_node("""
         class A(object):
@@ -6848,6 +7039,14 @@ def test_subclass_of_exception(code) -> None:
     assert args.qname() == "builtins.tuple"
 
 
+def test_plain_class_instantiation_skips_mro() -> None:
+    cls = extract_node("class Plain: pass")
+    with patch.object(cls, "mro") as mro:
+        instance = cls.instantiate_class()
+    mro.assert_not_called()
+    assert instance._proxied is cls
+
+
 def test_ifexp_inference() -> None:
     code = """
     def truth_branch():
@@ -7165,7 +7364,7 @@ def test_property_inference() -> None:
         prop_deleter,
     ) = extract_node(code)
 
-    inferred = next(prop.infer())
+    (inferred,) = prop.infer()
     assert isinstance(inferred, objects.Property)
     assert inferred.pytype() == "builtins.property"
     assert inferred.type == "property"
@@ -7185,6 +7384,125 @@ def test_property_inference() -> None:
     for prop_func in prop_setter, prop_getter, prop_deleter:
         inferred = next(prop_func.infer())
         assert isinstance(inferred, nodes.FunctionDef)
+
+
+def test_property_descriptor_get() -> None:
+    get, fget, value, missing_instance = extract_node("""
+    class A:
+        @property
+        def label(self):
+            return "label"
+
+        value = property(lambda self: 42)
+
+    A.label.__get__ #@
+    A.value.fget #@
+    A.value.fget(A()) #@
+    A.value.fget() #@
+    """)
+    getter = next(get.infer())
+    assert isinstance(getter, BoundMethod)
+    assert getter.qname() == "builtins.property.__get__"
+    assert isinstance(getter.bound, objects.Property)
+    assert next(value.infer()).value == 42
+    accessor = next(fget.infer())
+    assert next(accessor.infer_call_result(None)).value == 42
+    with pytest.raises(InferenceError, match="needs a single argument"):
+        next(accessor.infer_call_result(missing_instance))
+
+
+def test_custom_property_get_on_class() -> None:
+    node = extract_node("""
+    class ClassProperty(property):
+        def __get__(self, obj, owner):
+            return self.fget(owner)
+
+    class Inherited(ClassProperty):
+        pass
+
+    class Parent:
+        data = 1
+
+        @Inherited
+        def value(cls):
+            return cls.data
+
+    class Child(Parent):
+        data = 2
+
+    Child.value
+    """)
+    (inferred,) = node.infer()
+    assert isinstance(inferred, nodes.Const)
+    assert inferred.value == 2
+
+
+def test_property_subclass_get_default_and_unknown() -> None:
+    default, custom = extract_node("""
+    class Plain(property):
+        pass
+
+    class Custom(property):
+        __get__ = unknown
+
+    class A:
+        @Plain
+        def first(self):
+            return 1
+
+        @Custom
+        def second(self):
+            return 2
+
+    A.first #@
+    A.second #@
+    """)
+    assert isinstance(next(default.infer()), objects.Property)
+    assert next(custom.infer()) is util.Uninferable
+
+
+def test_metaclass_property_precedes_class_property() -> None:
+    on_class, on_instance, cached = extract_node("""
+    from functools import cached_property
+
+    class BaseMeta(type):
+        @property
+        def value(cls):
+            return 0
+
+    class Meta(BaseMeta):
+        @property
+        def name(cls):
+            return cls.__name__
+
+        @cached_property
+        def value(cls):
+            return 1
+
+    class Parent(metaclass=Meta):
+        value = 2
+
+        @property
+        def name(self):
+            return 42
+
+        @name.setter
+        def name(self, value):
+            pass
+
+    class Child(Parent):
+        pass
+
+    Child.name #@
+    Child().name #@
+    Child.value #@
+    """)
+    (name,) = on_class.infer()
+    assert isinstance(name, nodes.Const)
+    assert name.value == "Child"
+    (value,) = on_instance.infer()
+    assert value.value == 42
+    assert next(cached.infer()).value == 2
 
 
 def test_property_as_string() -> None:
@@ -7230,6 +7548,12 @@ def test_property_callable_inference() -> None:
     inferred = next(property_call.infer())
     assert isinstance(inferred, nodes.Const)
     assert inferred.value == 42
+
+
+def test_lambda_property_is_not_abstract() -> None:
+    inferred = next(extract_node("property(lambda self: 42)").infer())
+    assert isinstance(inferred, objects.Property)
+    assert not inferred.is_abstract()
 
 
 def test_class_attribute_bound_to_foreign_lambda_method() -> None:

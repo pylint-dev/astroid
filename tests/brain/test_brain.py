@@ -134,6 +134,33 @@ class TypeBrain(unittest.TestCase):
         meth_inf = val_inf.getattr("__class_getitem__")[0]
         self.assertIsInstance(meth_inf, nodes.FunctionDef)
 
+    def test_type_subscript_in_method_annotation(self) -> None:
+        """A parameter named type does not shadow the builtin in its annotation."""
+        cls = builder.extract_node("""
+            class Context:
+                def close(self, type: type[BaseException]) -> type[int]:
+                    pass
+            """)
+        method = cls["close"]
+        for annotation in (method.args.annotations[1], method.returns):
+            inferred = next(annotation.value.infer())
+            self.assertIsInstance(inferred, nodes.ClassDef)
+            self.assertIsInstance(
+                inferred.getattr("__class_getitem__")[0], nodes.FunctionDef
+            )
+
+    def test_type_subscript_shadowed_in_class(self) -> None:
+        """An earlier class binding still wins over the builtin."""
+        cls = builder.extract_node("""
+            class Context:
+                type = str
+                def close(self, error: type[int]):
+                    pass
+            """)
+        annotation = cls["close"].args.annotations[1]
+        inferred = next(annotation.value.infer())
+        self.assertEqual(inferred.qname(), "builtins.str")
+
     def test_invalid_type_subscript(self):
         """
         Check that a type (str for example) that inherits
