@@ -441,18 +441,43 @@ class Instance(BaseInstance):
         if not context:
             context = new_context
         method = next(self.igetattr("__getitem__", context=context), None)
-        # Create a new CallContext for providing index as an argument.
-        new_context.callcontext = CallContext(args=[index], callee=method)
         if not isinstance(method, BoundMethod):
             raise InferenceError(
                 "Could not find __getitem__ for {node!r}.", node=self, context=context
             )
         if len(method.args.arguments) != 2:  # (self, index)
+            # ``dict.__getitem__`` is an opaque builtin slot, but it delegates an
+            # absent key to ``__missing__`` when a subclass provides one.
+            if method.qname() == "builtins.dict.__getitem__":
+                result = self._infer_dunder_missing(index, context)
+                if result is not None:
+                    return result
             raise AstroidTypeError(
                 "__getitem__ for {node!r} does not have correct signature",
                 node=self,
                 context=context,
             )
+        # Create a new CallContext for providing index as an argument.
+        new_context.callcontext = CallContext(args=[index], callee=method)
+        return next(method.infer_call_result(self, new_context), None)
+
+    def _infer_dunder_missing(
+        self, index: nodes.Const, context: InferenceContext | None
+    ) -> InferenceResult | None:
+        """Infer a ``dict`` subclass lookup that falls back to ``__missing__``.
+
+        ``dict.__getitem__`` calls ``__missing__`` with the key when the key is
+        absent, so the result of that call is the only value the subscript can
+        infer for an instance whose contents astroid cannot see.
+        """
+        try:
+            method = next(self.igetattr("__missing__", context=context), None)
+        except (AttributeInferenceError, InferenceError):
+            return None
+        if not isinstance(method, BoundMethod):
+            return None
+        new_context = bind_context_to_node(context, self)
+        new_context.callcontext = CallContext(args=[index], callee=method)
         return next(method.infer_call_result(self, new_context), None)
 
 
