@@ -1,0 +1,6 @@
+Fix a ``.pyi`` stub given explicitly being replaced by the ``.py`` file next to it.
+``pylint package`` checked the ``.py`` file twice, reported each of its messages twice
+and never checked the stub.
+
+Refs #2722
+Closes pylint-dev/pylint#10418

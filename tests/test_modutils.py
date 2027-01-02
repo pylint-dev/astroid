@@ -408,6 +408,13 @@ class GetSourceFileTest(unittest.TestCase):
         module = os.path.join(package, "__init__.pyi")
         self.assertEqual(modutils.get_source_file(module), os.path.normpath(module))
 
+    def test_pyi_next_to_py(self) -> None:
+        """A stub given explicitly is not replaced by the module it describes."""
+        package = resources.find("pyi_data/find_test")
+        module = os.path.normpath(os.path.join(package, "__init__.py"))
+        self.assertEqual(modutils.get_source_file(module + "i"), module + "i")
+        self.assertEqual(modutils.get_source_file(module), module)
+
     def test_pyi_preferred(self) -> None:
         package = resources.find("pyi_data/find_test")
         module = os.path.join(package, "__init__.py")
