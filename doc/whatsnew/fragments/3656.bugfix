@@ -1,0 +1,7 @@
+``requests.packages.urllib3`` and ``requests.packages.idna`` are now understood as the
+real packages. This fixes false positives such as ``no-member`` for
+``requests.packages.urllib3.disable_warnings()`` and ``import-error`` for
+``from requests.packages.urllib3.exceptions import InsecureRequestWarning``.
+
+Refs #3656
+Refs pylint-dev/pylint#4584
