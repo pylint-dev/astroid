@@ -633,8 +633,8 @@ class GeneratorExp(ComprehensionScope):
         col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ) -> None:
         self.locals = {}
         """A map of the name of a local variable to the node defining the local."""
@@ -692,8 +692,8 @@ class DictComp(ComprehensionScope):
         col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ) -> None:
         self.locals = {}
         """A map of the name of a local variable to the node defining the local."""
@@ -751,8 +751,8 @@ class SetComp(ComprehensionScope):
         col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ) -> None:
         self.locals = {}
         """A map of the name of a local variable to the node defining the local."""
@@ -810,8 +810,8 @@ class ListComp(ComprehensionScope):
         col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ) -> None:
         self.locals = {}
         """A map of the name of a local variable to the node defining it."""
@@ -926,8 +926,8 @@ class Lambda(_base_nodes.FilterStmtsBaseNode, LocalsDictNodeNG):
         col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ):
         self.locals = {}
         """A map of the name of a local variable to the node defining it."""
