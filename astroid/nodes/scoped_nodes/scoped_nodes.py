@@ -14,6 +14,7 @@ import io
 import itertools
 import os
 from collections.abc import Generator, Iterable, Iterator, Sequence
+from contextlib import suppress
 from functools import cached_property, lru_cache
 from typing import TYPE_CHECKING, ClassVar, Literal, NoReturn, Self
 
@@ -187,6 +188,21 @@ def _infer_last(
     for b in arg.infer(context=context.clone()):
         res = b
     return res
+
+
+def _is_unexported_module(node: InferenceResult, name: str) -> bool:
+    """Whether the node is a wildcard import that only leaks a module called name.
+
+    ``from .core import *`` adds all the public names of ``core`` to the locals, even
+    a module that ``core`` imports for its own use and leaves out of ``__all__``.
+    """
+    if not isinstance(node, node_classes.ImportFrom) or node.names[0][0] != "*":
+        return False
+    imported = node.do_import_module()
+    return (
+        all(isinstance(n, node_classes.Import) for n in imported.locals.get(name, ()))
+        and name not in imported.wildcard_import_names()
+    )
 
 
 class Module(LocalsDictNodeNG):
@@ -367,6 +383,11 @@ class Module(LocalsDictNodeNG):
                 result.append(main_const)
         elif not ignore_locals and name_in_locals:
             result = self.locals[name]
+            if self.package:
+                # Such a name is not bound at runtime, so it does not hide a submodule
+                with suppress(AstroidBuildingError, SyntaxError):
+                    if all(_is_unexported_module(node, name) for node in result):
+                        result = [self.import_module(name, relative_only=True)]
         elif self.package:
             try:
                 result = [self.import_module(name, relative_only=True)]

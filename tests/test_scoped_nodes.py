@@ -181,6 +181,37 @@ class ModuleNodeTest(ModuleLoader, unittest.TestCase):
         # test del statement not returned by getattr
         self.assertEqual(len(astroid.getattr("appli")), 2, astroid.getattr("appli"))
 
+    def test_getattr_submodule_named_like_unexported_module(self) -> None:
+        """A module that a wildcard import does not export does not hide a submodule.
+
+        Regression test for https://github.com/pylint-dev/pylint/issues/1469
+        """
+        package = resources.build_file(
+            "data/wildcard_submodule/__init__.py", "data.wildcard_submodule"
+        )
+        self.assertIn("shlex", package.locals)
+        (submodule,) = package.getattr("shlex")
+        self.assertIsInstance(submodule, nodes.Module)
+        self.assertEqual(submodule.name, "data.wildcard_submodule.shlex")
+        self.assertEqual(list(package.igetattr("shlex")), [submodule])
+
+    def test_getattr_wildcard_import_kept(self) -> None:
+        """Other names of a wildcard import do not give way to a submodule."""
+        package = resources.build_file(
+            "data/wildcard_submodule/__init__.py", "data.wildcard_submodule"
+        )
+        for name, reason in (
+            ("textwrap", "the imported module has no __all__"),
+            ("helper", "a function can be exported in a way we do not understand"),
+            ("colorsys", "the package also assigns the name"),
+            ("sched", "there is no such submodule"),
+        ):
+            with self.subTest(name=name, reason=reason):
+                self.assertEqual(package.getattr(name), package.locals[name])
+        # A plain module has no submodule
+        module = builder.parse("from data.wildcard_submodule.core import *")
+        self.assertEqual(module.getattr("shlex"), module.locals["shlex"])
+
     def test_relative_to_absolute_name(self) -> None:
         # package
         mod = nodes.Module("very.multi.package", package=True)
