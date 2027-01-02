@@ -488,6 +488,39 @@ class AstroidManagerTest(resources.SysPathSetup, unittest.TestCase):
                 module.file.endswith(end), f"{module.file} doesn't endswith {end}"
             )
 
+    def test_ast_from_module_name_builtin_name_in_zip_package(self) -> None:
+        """A builtin name under a package from a zip does not import the package."""
+        with self._restore_package_cache():
+            sys.modules.pop("mypypa", None)
+            sys.path.insert(0, resources.find("data/MyPyPa-0.1.0-py2.5.zip"))
+            try:
+                with self.assertRaises(AstroidImportError):
+                    self.manager.ast_from_module_name("mypypa.sys")
+                self.assertNotIn("mypypa", sys.modules)
+            finally:
+                sys.modules.pop("mypypa", None)
+
+    def test_ast_from_module_name_stdlib_name_in_zip_package(self) -> None:
+        """A stdlib name under a package from a zip is not the stdlib module."""
+        with self._restore_package_cache():
+            sys.path.insert(0, resources.find("data/MyPyPa-0.1.0-py2.5.zip"))
+            for name in ("mypypa.json", "mypypa.os"):
+                with self.subTest(name=name), self.assertRaises(AstroidImportError):
+                    self.manager.ast_from_module_name(name)
+
+    def test_find_spec_submodule_not_searched_in_given_path(self) -> None:
+        """A submodule is not searched in the path given for its parent."""
+        zip_path = resources.find("data/MyPyPa-0.1.0-py2.5.zip")
+        data_path = resources.find("data")
+        with self._restore_package_cache():
+            # "module" is data/module.py: a top-level module of the given path.
+            self.assertEqual(
+                spec.find_spec(["module"], [zip_path, data_path]).type,
+                spec.ModuleType.PY_SOURCE,
+            )
+            with self.assertRaises(ImportError):
+                spec.find_spec(["mypypa", "module"], [zip_path, data_path])
+
     def test_zip_import_data(self) -> None:
         """Check if zip_import_data works."""
         with self._restore_package_cache():

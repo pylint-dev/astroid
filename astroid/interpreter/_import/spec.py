@@ -454,9 +454,13 @@ def _find_spec(
     while modpath:
         modname = modpath.pop(0)
 
-        submodule_path = search_paths or path
-        if submodule_path is not None:
-            submodule_path = tuple(submodule_path)
+        submodule_path: tuple[str, ...] | None
+        if processed:
+            # A submodule is only searched where its parent says, never as a
+            # top-level module: not in sys.path nor in the caller's path.
+            submodule_path = tuple(search_paths or ())
+        else:
+            submodule_path = path
 
         finder, spec = _find_spec_with_path(
             _path, modname, module_path, tuple(processed), submodule_path
