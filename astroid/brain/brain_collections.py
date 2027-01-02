@@ -38,7 +38,7 @@ def _collections_abc_313_transform() -> nodes.Module:
 def _deque_mock() -> str:
     base_deque_class = """
     class deque(object):
-        maxlen = 0
+        maxlen = None
         def __init__(self, iterable=None, maxlen=None):
             self.iterable = iterable or []
         def append(self, x): pass
@@ -50,8 +50,8 @@ def _deque_mock() -> str:
         def pop(self): return self.iterable[0]
         def popleft(self): return self.iterable[0]
         def remove(self, value): pass
-        def reverse(self): return reversed(self.iterable)
-        def rotate(self, n=1): return self
+        def reverse(self): pass
+        def rotate(self, n=1): pass
         def __iter__(self): return self
         def __reversed__(self): return self.iterable[::-1]
         def __getitem__(self, index): return self.iterable[index]

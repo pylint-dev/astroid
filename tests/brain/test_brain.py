@@ -52,6 +52,25 @@ class CollectionsDequeTests(unittest.TestCase):
         inferred = self._inferred_queue_instance()
         self.assertTrue(inferred.getattr("__class_getitem__"))
 
+    def test_deque_maxlen_default_is_none(self) -> None:
+        node = builder.extract_node("""
+        from collections import deque
+        deque([1, 2, 3]).maxlen #@
+        """)
+        inferred = next(node.infer())
+        assert isinstance(inferred, nodes.Const)
+        assert inferred.value is None
+
+    def test_deque_in_place_methods_do_not_return_a_value(self) -> None:
+        for method in ("reverse", "rotate"):
+            with self.subTest(method=method):
+                node = builder.extract_node(f"""
+                from collections import deque
+                deque([1, 2, 3]).{method}() #@
+                """)
+                inferred = next(node.infer())
+                assert inferred is util.Uninferable
+
 
 class OrderedDictTest(unittest.TestCase):
     def _inferred_ordered_dict_instance(self) -> Instance:
