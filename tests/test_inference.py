@@ -4905,6 +4905,7 @@ class GetattrTest(unittest.TestCase):
         getattr(int, 'ala') #@
         getattr(float, 'bala') #@
         getattr({}, 'portocala') #@
+        getattr(1, 'ala', undefined) #@
         """)
         for node in ast_nodes:
             self.assertRaises(InferenceError, next, node.infer())
@@ -4978,6 +4979,36 @@ class GetattrTest(unittest.TestCase):
         """)
         inferred = next(node.infer())
         self.assertEqual(inferred, util.Uninferable)
+
+    def test_all_values(self) -> None:
+        """``getattr(obj, "name")`` infers the same values as ``obj.name``.
+
+        Regression test for https://github.com/pylint-dev/pylint/issues/4968
+        """
+        getattr_call, attribute = extract_node("""
+        class A:
+            def __init__(self):
+                self.names = None
+
+            def load(self):
+                self.names = ["a"]
+
+        getattr(A(), "names") #@
+        A().names #@
+        """)
+        inferred = getattr_call.inferred()
+        assert [type(value) for value in inferred] == [nodes.Const, nodes.List]
+        assert inferred == attribute.inferred()
+
+    def test_all_default_values(self) -> None:
+        node = extract_node("""
+        def test(flag):
+            default = None
+            if flag:
+                default = ["a"]
+            getattr(1, "missing", default) #@
+        """)
+        assert [type(value) for value in node.inferred()] == [nodes.Const, nodes.List]
 
 
 class HasattrTest(unittest.TestCase):

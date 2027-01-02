@@ -236,8 +236,11 @@ def _builtin_dispatch_transform(
     else:
         builtin_name = "dict.fromkeys"
     transform = _BUILTIN_INFERENCE_FUNCS[builtin_name]
-    result = transform(node, context=context)
-    if result:
+    transformed = transform(node, context=context)
+    results = transformed if isinstance(transformed, list) else [transformed]
+    for result in results:
+        if not result:
+            continue
         if not result.parent:
             # Let the transformation function determine
             # the parent for its result. Otherwise,
@@ -250,7 +253,7 @@ def _builtin_dispatch_transform(
         # We don't have a regression test on this one: be careful
         if hasattr(result, "col_offset") and result.col_offset is None:
             result.col_offset = node.col_offset
-    return iter([result])
+    return iter(results)
 
 
 def _container_generic_inference(
@@ -592,12 +595,14 @@ def _infer_getattr_args(node, context):
     return obj, attr.value
 
 
-def infer_getattr(node, context: InferenceContext | None = None):
+def infer_getattr(
+    node, context: InferenceContext | None = None
+) -> list[InferenceResult]:
     """Understand getattr calls.
 
     If one of the arguments is an Uninferable object, then the
     result will be an Uninferable object. Otherwise, the normal attribute
-    lookup will be done.
+    lookup will be done, and every value it finds is returned.
     """
     obj, attr = _infer_getattr_args(node, context)
     if (
@@ -605,19 +610,21 @@ def infer_getattr(node, context: InferenceContext | None = None):
         or isinstance(attr, util.UninferableBase)
         or not hasattr(obj, "igetattr")
     ):
-        return util.Uninferable
+        return [util.Uninferable]
 
     try:
-        return next(obj.igetattr(attr, context=context))
-    except (StopIteration, InferenceError, AttributeInferenceError):
-        if len(node.args) == 3:
-            # Try to infer the default and return it instead.
-            try:
-                return next(node.args[2].infer(context=context))
-            except (StopIteration, InferenceError) as exc:
-                raise UseInferenceDefault from exc
-
-    raise UseInferenceDefault
+        inferred = list(obj.igetattr(attr, context=context))
+    except (InferenceError, AttributeInferenceError):
+        inferred = []
+    if not inferred and len(node.args) == 3:
+        # Try to infer the default and return it instead.
+        try:
+            inferred = list(node.args[2].infer(context=context))
+        except InferenceError as exc:
+            raise UseInferenceDefault from exc
+    if not inferred:
+        raise UseInferenceDefault
+    return inferred
 
 
 def infer_hasattr(node, context: InferenceContext | None = None):
@@ -1163,7 +1170,8 @@ def _infer_str_format_call(
 # per builtin would run its own predicate on every Call node; the dispatcher
 # does the ``isinstance``/name lookup once and routes via this dict.
 _BuiltinInferFn = Callable[
-    [nodes.Call, InferenceContext | None], SuccessfulInferenceResult | None
+    [nodes.Call, InferenceContext | None],
+    SuccessfulInferenceResult | list[InferenceResult] | None,
 ]
 _BUILTIN_INFERENCE_FUNCS: dict[str, _BuiltinInferFn] = {
     "bool": infer_bool,
