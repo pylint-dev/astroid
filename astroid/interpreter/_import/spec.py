@@ -172,9 +172,9 @@ class ImportlibFinder(Finder):
                     return ModuleSpec(name=modname, location=file_path, type=type_)
 
         # If the module name matches a stdlib module name, check whether this is a frozen
-        # module. Note that `find_spec` actually imports parent modules, so we want to make
-        # sure we only run this code for stuff that can be expected to be frozen. For now
-        # this is only stdlib.
+        # or runtime-aliased module (e.g. `collections.abc` -> `_collections_abc` on
+        # Python 3.13.1+). Note that `find_spec` actually imports parent modules, so we
+        # restrict this fallback to stdlib modules.
         if (modname in sys.stdlib_module_names and not processed) or (
             processed and processed[0] in sys.stdlib_module_names
         ):
@@ -185,16 +185,39 @@ class ImportlibFinder(Finder):
             except ValueError:
                 spec = None
 
-            if (
-                spec
-                and spec.loader  # type: ignore[comparison-overlap] # noqa: E501
-                is importlib.machinery.FrozenImporter
-            ):
-                return ModuleSpec(  # type: ignore[unreachable]
-                    name=modname,
-                    location=getattr(spec.loader_state, "filename", None),
-                    type=ModuleType.PY_FROZEN,
-                )
+            if spec:
+                if (
+                    spec.loader  # type: ignore[comparison-overlap] # noqa: E501
+                    is importlib.machinery.FrozenImporter
+                ):
+                    return ModuleSpec(  # type: ignore[unreachable]
+                        name=modname,
+                        location=getattr(spec.loader_state, "filename", None),
+                        type=ModuleType.PY_FROZEN,
+                    )
+                if isinstance(
+                    spec.loader,
+                    (
+                        importlib.machinery.SourceFileLoader,
+                        importlib.machinery.SourcelessFileLoader,
+                    ),
+                ):
+                    if spec.submodule_search_locations is not None and spec.origin:
+                        return ModuleSpec(
+                            name=modname,
+                            location=os.path.dirname(spec.origin),
+                            type=ModuleType.PKG_DIRECTORY,
+                        )
+                    module_type = (
+                        ModuleType.PY_SOURCE
+                        if isinstance(spec.loader, importlib.machinery.SourceFileLoader)
+                        else ModuleType.PY_COMPILED
+                    )
+                    return ModuleSpec(
+                        name=modname,
+                        location=spec.origin,
+                        type=module_type,
+                    )
 
         return None
 
