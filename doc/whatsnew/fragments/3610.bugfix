@@ -1,0 +1,5 @@
+The attributes of a lambda are now inferred, like those of a function. With
+``apple = lambda: 1``, ``apple.__name__`` is inferred as ``"<lambda>"``. Nothing
+was inferred before.
+
+Refs #3610
