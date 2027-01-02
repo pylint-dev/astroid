@@ -1,0 +1,6 @@
+A method decorated with ``classmethod`` or ``staticmethod`` under another name, like
+``from builtins import classmethod as cm`` or ``import builtins as b``, now has the
+right ``type``. It was seen as a regular method.
+
+Refs #3631
+Closes pylint-dev/pylint#12319

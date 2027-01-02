@@ -1366,13 +1366,10 @@ class FunctionDef(
 
                     if not isinstance(inferred, ClassDef):
                         continue
-                    for ancestor in inferred.ancestors():
-                        if not isinstance(ancestor, ClassDef):
-                            continue
-                        if ancestor.is_subtype_of("builtins.classmethod"):
-                            return "classmethod"
-                        if ancestor.is_subtype_of("builtins.staticmethod"):
-                            return "staticmethod"
+                    if inferred.is_subtype_of("builtins.classmethod"):
+                        return "classmethod"
+                    if inferred.is_subtype_of("builtins.staticmethod"):
+                        return "staticmethod"
             except InferenceError:
                 pass
         return type_name
