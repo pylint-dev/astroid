@@ -1,0 +1,7 @@
+The ``resolution``, ``epsneg``, ``iexp``, ``machep`` and ``negep`` attributes of
+``numpy.finfo`` instances are now known with NumPy before 2.4 too, so pylint no longer
+reports ``no-member`` on them.
+
+Refs #3647
+Refs #3487
+Closes pylint-dev/pylint#5831
