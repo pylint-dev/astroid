@@ -2787,7 +2787,12 @@ def test_scopes_are_named() -> None:
         for node_class in nodes.ALL_NODE_CLASSES
         if isinstance(node_class, type)
         and issubclass(node_class, nodes.LocalsDictNodeNG)
-    } - {nodes.LocalsDictNodeNG, nodes.ComprehensionScope}
+    } - {
+        nodes.LocalsDictNodeNG,
+        nodes.ComprehensionScope,
+        # Not in the visitable tree, see test_type_param_scope_and_frame
+        nodes.TypeParamScope,
+    }
     assert {type(scope) for scope in scopes} == scope_classes
     for scope in scopes:
         assert isinstance(scope.name, str), scope

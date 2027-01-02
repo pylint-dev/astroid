@@ -4155,9 +4155,11 @@ class TypeAlias(_base_nodes.AssignTypeNode, _base_nodes.Statement):
         name: AssignName,
         type_params: list[TypeVar | ParamSpec | TypeVarTuple],
         value: NodeNG,
+        type_param_scope: nodes.TypeParamScope | None = None,
     ) -> None:
         self.name = name
         self.type_params = type_params
+        self.type_param_scope = type_param_scope
         self.value = value
 
     def pytype(self) -> Literal["typing.TypeAliasType"]:

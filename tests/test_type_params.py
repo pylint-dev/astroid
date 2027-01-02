@@ -261,6 +261,70 @@ def test_type_param_bound_resolves_through_enclosing_function() -> None:
     assert bound.lookup("Fruit")[1] == [module.body[0].targets[0]]
 
 
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "class Pie[T: Fruit]: ...",
+        "def bake[T: Fruit](self): ...",
+        "type Pie[T] = Fruit",
+    ],
+)
+def test_type_param_scope_sees_directly_enclosing_class_body(statement: str) -> None:
+    """The scope sees the names of the class that directly contains it.
+
+    They may be defined later, and they win over the names of the module.
+    """
+    module = parse(f"""
+        Fruit = str
+        class Basket:
+            {statement}
+            Fruit = int
+        """)
+    basket = module.body[1]
+    name = next(n for n in basket.nodes_of_class(Name) if n.name == "Fruit")
+    assert name.lookup("Fruit") == (basket, [basket.body[1].targets[0]])
+
+
+def test_type_param_scope_does_not_see_outer_class_body() -> None:
+    """Only the closest class body is visible, not the ones around it."""
+    module = parse("""
+        Fruit = str
+        class Kitchen:
+            Fruit = int
+            class Basket:
+                type Pie[T] = Fruit
+        """)
+    alias = module.body[1].body[1].body[0]
+    assert alias.value.lookup("Fruit") == (module, [module.body[0].targets[0]])
+
+
+def test_type_param_scope_ignores_type_params_of_sibling_alias() -> None:
+    """The type parameter of an alias does not leak to the rest of the class."""
+    module = parse("""
+        class Basket[T]:
+            type Pie[T] = list[T]
+            type Cake[U] = T
+        """)
+    basket = module.body[0]
+    assert basket.body[1].value.lookup("T")[1] == [basket.type_params[0].name]
+
+
+def test_type_alias_of_enclosing_class() -> None:
+    """An alias may name the class that contains it, or go through it."""
+    module = parse("""
+        class Basket:
+            class Fruit: ...
+            type Own = Basket
+            type Nested = Basket.Fruit
+            type Generic[T] = Basket
+        """)
+    basket = module.body[0]
+    fruit, own, nested, generic = basket.body
+    assert own.value.inferred() == [basket]
+    assert nested.value.inferred() == [fruit]
+    assert generic.value.inferred() == [basket]
+
+
 def test_type_param_visible_in_method_body() -> None:
     module = parse("""
         class C[T]:
@@ -301,6 +365,7 @@ def test_type_param_scope_and_frame() -> None:
     assert type_var.scope() is cls.type_param_scope
     # The scope is not a frame; it is transparent for frames and qnames.
     assert type_var.frame() is cls
+    assert cls.type_param_scope.name == "<generic parameters>"
     assert cls.type_param_scope.qname() == cls.qname()
 
 

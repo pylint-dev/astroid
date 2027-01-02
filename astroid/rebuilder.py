@@ -872,6 +872,7 @@ class TreeRebuilder:
                 metaclass = self.visit(keyword, newnode).value
                 break
         decorators = self.visit_decorators(node, newnode)
+        type_params, type_param_scope = self._visit_type_params(node, newnode)
         newnode.postinit(
             [self.visit(child, newnode) for child in node.bases],
             [self.visit(child, newnode) for child in node.body],
@@ -884,7 +885,8 @@ class TreeRebuilder:
             ],
             position=self._get_position_info(node, newnode),
             doc_node=self.visit(doc_ast_node, newnode),
-            type_params=self._visit_type_params(node, newnode),
+            type_params=type_params,
+            type_param_scope=type_param_scope,
         )
         parent.set_local(newnode.name, newnode)
         return newnode
@@ -1190,6 +1192,7 @@ class TreeRebuilder:
         type_comment_annotation = self.check_function_type_comment(node, newnode)
         if type_comment_annotation:
             type_comment_returns, type_comment_args = type_comment_annotation
+        type_params, type_param_scope = self._visit_type_params(node, newnode)
         newnode.postinit(
             args=self.visit(node.args, newnode),
             body=[self.visit(child, newnode) for child in node.body],
@@ -1199,7 +1202,8 @@ class TreeRebuilder:
             type_comment_args=type_comment_args,
             position=self._get_position_info(node, newnode),
             doc_node=self.visit(doc_ast_node, newnode),
-            type_params=self._visit_type_params(node, newnode),
+            type_params=type_params,
+            type_param_scope=type_param_scope,
         )
         self._global_names.pop()
         parent.set_local(newnode.name, newnode)
@@ -1696,15 +1700,15 @@ class TreeRebuilder:
             end_col_offset=node.end_col_offset,
             parent=parent,
         )
-        type_params = self._visit_type_params(node, newnode)
+        type_params, type_param_scope = self._visit_type_params(node, newnode)
         # The alias value is evaluated inside the type parameter scope, so that
         # it can reference the type parameters and forward-reference names from
         # the enclosing scope.
-        value_parent = newnode.type_param_scope or newnode
         newnode.postinit(
             name=self.visit(node.name, newnode),
             type_params=type_params,
-            value=self.visit(node.value, value_parent),
+            value=self.visit(node.value, type_param_scope or newnode),
+            type_param_scope=type_param_scope,
         )
         return newnode
 
@@ -1712,17 +1716,20 @@ class TreeRebuilder:
         self,
         node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef | ast.TypeAlias,
         newnode: nodes.ClassDef | nodes.FunctionDef | nodes.TypeAlias,
-    ) -> list[nodes.TypeVar | nodes.ParamSpec | nodes.TypeVarTuple]:
+    ) -> tuple[
+        list[nodes.TypeVar | nodes.ParamSpec | nodes.TypeVarTuple],
+        nodes.TypeParamScope | None,
+    ]:
         """Build the PEP 695 type parameter scope for a generic owner.
 
         The type parameters live in a dedicated :class:`nodes.TypeParamScope`
         that lexically wraps the owner, so that their bounds and defaults are
         resolved lazily (forward references and sibling references are allowed).
-        Returns the list of type parameters (empty when the owner is not
-        generic), which the owner also keeps for convenience.
+        Returns the type parameters and their scope, for the ``postinit`` of the
+        owner: an empty list and ``None`` when the owner is not generic.
         """
         if not (PY312_PLUS and node.type_params):
-            return []
+            return [], None
         tp_scope = nodes.TypeParamScope(
             lineno=node.type_params[0].lineno,
             col_offset=node.type_params[0].col_offset,
@@ -1740,7 +1747,6 @@ class TreeRebuilder:
             type_params = [self.visit(param, tp_scope) for param in node.type_params]
         finally:
             self._global_names.pop()
-        newnode.type_param_scope = tp_scope
         # The names are also registered where they lived before TypeParamScope
         # existed: the owner itself for a class or a function, and the enclosing
         # scope for a type alias (``NodeNG.set_local`` walks up to it). Tools
@@ -1749,9 +1755,7 @@ class TreeRebuilder:
         # and would report false ``undefined-variable`` without this.
         for param in type_params:
             newnode.set_local(param.name.name, param.name)
-        # ``newnode.type_params`` is assigned by the caller's ``postinit``; the
-        # scope exposes the same list through its ``type_params`` property.
-        return type_params
+        return type_params, tp_scope
 
     def visit_typevar(self, node: ast.TypeVar, parent: nodes.NodeNG) -> nodes.TypeVar:
         """Visit a TypeVar node by returning a fresh instance of it."""

@@ -906,6 +906,8 @@ class TypeParamScope(LocalsDictNodeNG):
     _astroid_fields = ("type_params",)
     _other_other_fields = ("locals",)
 
+    name = "<generic parameters>"
+
     def __init__(
         self,
         lineno: int,
@@ -970,12 +972,29 @@ class TypeParamScope(LocalsDictNodeNG):
 
         # Bounds and defaults are evaluated lazily, so they may
         # forward-reference names defined later in an enclosing scope. Resolve
-        # them in the enclosing scope(s) without line-based filtering. Class
-        # scopes do not extend to nested scopes, so the class body is skipped
-        # (mirroring LocalsDictNodeNG._scope_lookup), but an enclosing class's
-        # own type parameters remain visible.
+        # them in the enclosing scope(s) without line-based filtering.
         assert self.parent is not None and self.parent.parent is not None
         pscope: LocalsDictNodeNG | None = self.parent.parent.scope()
+        # Unlike a function, this scope sees the body of the class that directly
+        # contains it. The type parameters also registered in the class's
+        # ``locals`` are not names of the body: skip them.
+        if isinstance(pscope, ClassDef):
+            stmts = [
+                stmt
+                for stmt in pscope.locals.get(name, ())
+                if not isinstance(
+                    stmt.parent,
+                    (
+                        node_classes.TypeVar,
+                        node_classes.ParamSpec,
+                        node_classes.TypeVarTuple,
+                    ),
+                )
+            ]
+            if stmts:
+                return pscope, stmts
+        # The bodies of the classes further out are not visible (mirroring
+        # LocalsDictNodeNG._scope_lookup), but their type parameters are.
         while pscope is not None:
             if isinstance(pscope, ClassDef):
                 tp_scope = pscope.type_param_scope
@@ -1298,6 +1317,7 @@ class FunctionDef(
         type_params: (
             list[nodes.TypeVar | nodes.ParamSpec | nodes.TypeVarTuple] | None
         ) = None,
+        type_param_scope: TypeParamScope | None = None,
     ):
         """Do some setup after initialisation.
 
@@ -1317,6 +1337,8 @@ class FunctionDef(
             The doc node associated with this node.
         :param type_params:
             The type_params associated with this node.
+        :param type_param_scope:
+            The scope of the type_params, if there are any.
         """
         self.args = args
         self.body = body
@@ -1327,6 +1349,7 @@ class FunctionDef(
         self.position = position
         self.doc_node = doc_node
         self.type_params = type_params or []
+        self.type_param_scope = type_param_scope
 
     @cached_property
     def extra_decorators(self) -> list[node_classes.Call]:
@@ -2120,6 +2143,7 @@ class ClassDef(
         type_params: (
             list[nodes.TypeVar | nodes.ParamSpec | nodes.TypeVarTuple] | None
         ) = None,
+        type_param_scope: TypeParamScope | None = None,
     ) -> None:
         if keywords is not None:
             self.keywords = keywords
@@ -2130,6 +2154,7 @@ class ClassDef(
         self.position = position
         self.doc_node = doc_node
         self.type_params = type_params or []
+        self.type_param_scope = type_param_scope
 
     @cached_property
     def blockstart_tolineno(self) -> int:
