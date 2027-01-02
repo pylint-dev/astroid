@@ -531,8 +531,8 @@ class TreeRebuilder:
                     vararg_node.lineno,
                     vararg_node.col_offset,
                     parent,
-                    end_lineno=vararg_node.end_lineno,
-                    end_col_offset=vararg_node.end_col_offset,
+                    end_lineno=cast("int", vararg_node.end_lineno),
+                    end_col_offset=cast("int", vararg_node.end_col_offset),
                 )
                 if vararg_node
                 else None
@@ -543,8 +543,8 @@ class TreeRebuilder:
                     kwarg_node.lineno,
                     kwarg_node.col_offset,
                     parent,
-                    end_lineno=kwarg_node.end_lineno,
-                    end_col_offset=kwarg_node.end_col_offset,
+                    end_lineno=cast("int", kwarg_node.end_lineno),
+                    end_col_offset=cast("int", kwarg_node.end_col_offset),
                 )
                 if kwarg_node
                 else None
@@ -598,7 +598,7 @@ class TreeRebuilder:
             type_comment_posonlyargs=type_comment_posonlyargs,
         )
         if start_end_lineno_pairs := [
-            (arg.lineno, arg.end_lineno)
+            (arg.lineno, cast("int", arg.end_lineno))
             for arg in itertools.chain(
                 node.args, node.posonlyargs, node.kwonlyargs, [node.vararg, node.kwarg]
             )
@@ -620,8 +620,8 @@ class TreeRebuilder:
         newnode = nodes.Assert(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         msg: nodes.NodeNG | None = None
@@ -704,8 +704,8 @@ class TreeRebuilder:
         newnode = nodes.Await(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(value=self.visit(node.value, newnode))
@@ -721,8 +721,8 @@ class TreeRebuilder:
         newnode = nodes.Assign(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         type_annotation = self.check_type_comment(node, parent=newnode)
@@ -740,8 +740,8 @@ class TreeRebuilder:
         newnode = nodes.AnnAssign(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(
@@ -775,8 +775,8 @@ class TreeRebuilder:
             name=node_name,
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         self._save_assignment(newnode)
@@ -820,8 +820,8 @@ class TreeRebuilder:
             op=BOOL_OP_CLASSES[type(node.op)],
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit([self.visit(child, newnode) for child in node.values])
@@ -832,8 +832,8 @@ class TreeRebuilder:
         return nodes.Break(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
 
@@ -842,8 +842,8 @@ class TreeRebuilder:
         newnode = nodes.Call(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(
@@ -862,8 +862,8 @@ class TreeRebuilder:
             name=node.name,
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         metaclass = None
@@ -900,8 +900,8 @@ class TreeRebuilder:
         return nodes.Continue(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
 
@@ -910,8 +910,8 @@ class TreeRebuilder:
         newnode = nodes.Compare(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(
@@ -962,8 +962,8 @@ class TreeRebuilder:
         # parent is an astroid.nodes.FunctionDef node
 
         lineno = node.decorator_list[0].lineno
-        end_lineno = node.decorator_list[-1].end_lineno
-        end_col_offset = node.decorator_list[-1].end_col_offset
+        end_lineno = cast("int", node.decorator_list[-1].end_lineno)
+        end_col_offset = cast("int", node.decorator_list[-1].end_col_offset)
 
         newnode = nodes.Decorators(
             lineno=lineno,
@@ -1011,8 +1011,8 @@ class TreeRebuilder:
         newnode = nodes.Dict(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         items: list[tuple[InferenceResult, InferenceResult]] = list(
@@ -1061,8 +1061,8 @@ class TreeRebuilder:
         newnode = nodes.Expr(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(self.visit(node.value, newnode))
@@ -1075,8 +1075,8 @@ class TreeRebuilder:
         newnode = nodes.ExceptHandler(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(
@@ -1103,8 +1103,8 @@ class TreeRebuilder:
         newnode = cls(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         type_annotation = self.check_type_comment(node, parent=newnode)
@@ -1131,8 +1131,8 @@ class TreeRebuilder:
             level=node.level or None,
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
             is_lazy=node.is_lazy if sys.version_info >= (3, 15) else 0,
         )
@@ -1179,8 +1179,8 @@ class TreeRebuilder:
             name=node.name,
             lineno=lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         decorators = self.visit_decorators(node, newnode)
@@ -1285,8 +1285,8 @@ class TreeRebuilder:
             names=node.names,
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         if self._global_names:  # global at the module level, no effect
@@ -1299,8 +1299,8 @@ class TreeRebuilder:
         newnode = nodes.If(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(
@@ -1315,8 +1315,8 @@ class TreeRebuilder:
         newnode = nodes.IfExp(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(
@@ -1333,8 +1333,8 @@ class TreeRebuilder:
             names=names,
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
             is_lazy=node.is_lazy if sys.version_info >= (3, 15) else 0,
         )
@@ -1353,8 +1353,8 @@ class TreeRebuilder:
         newnode = nodes.JoinedStr(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit([self.visit(child, newnode) for child in node.values])
@@ -1366,8 +1366,8 @@ class TreeRebuilder:
         newnode = nodes.FormattedValue(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(
@@ -1383,8 +1383,8 @@ class TreeRebuilder:
         newnode = nodes.NamedExpr(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(
@@ -1424,8 +1424,8 @@ class TreeRebuilder:
             ctx=context,
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit([self.visit(child, newnode) for child in node.elts])
@@ -1468,8 +1468,8 @@ class TreeRebuilder:
                 name=node.id,
                 lineno=node.lineno,
                 col_offset=node.col_offset,
-                end_lineno=node.end_lineno,
-                end_col_offset=node.end_col_offset,
+                end_lineno=cast("int", node.end_lineno),
+                end_col_offset=cast("int", node.end_col_offset),
                 parent=parent,
             )
         else:
@@ -1477,8 +1477,8 @@ class TreeRebuilder:
                 name=node.id,
                 lineno=node.lineno,
                 col_offset=node.col_offset,
-                end_lineno=node.end_lineno,
-                end_col_offset=node.end_col_offset,
+                end_lineno=cast("int", node.end_lineno),
+                end_col_offset=cast("int", node.end_col_offset),
                 parent=parent,
             )
         # XXX REMOVE me :
@@ -1495,8 +1495,8 @@ class TreeRebuilder:
             names=node.names,
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
 
@@ -1507,8 +1507,8 @@ class TreeRebuilder:
             kind=node.kind,
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
 
@@ -1519,8 +1519,8 @@ class TreeRebuilder:
         newnode = nodes.ParamSpec(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         # Add AssignName node for 'node.name'
@@ -1538,8 +1538,8 @@ class TreeRebuilder:
         return nodes.Pass(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
 
@@ -1548,8 +1548,8 @@ class TreeRebuilder:
         newnode = nodes.Raise(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         # no traceback; anyway it is not used in Pylint
@@ -1564,8 +1564,8 @@ class TreeRebuilder:
         newnode = nodes.Return(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(self.visit(node.value, newnode))
@@ -1576,8 +1576,8 @@ class TreeRebuilder:
         newnode = nodes.Set(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit([self.visit(child, newnode) for child in node.elts])
@@ -1603,8 +1603,8 @@ class TreeRebuilder:
         newnode = nodes.Slice(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(
@@ -1667,8 +1667,8 @@ class TreeRebuilder:
         newnode = nodes.TryStar(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(
@@ -1686,8 +1686,8 @@ class TreeRebuilder:
             ctx=context,
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit([self.visit(child, newnode) for child in node.elts])
@@ -1700,8 +1700,8 @@ class TreeRebuilder:
         newnode = nodes.TypeAlias(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(
@@ -1716,8 +1716,8 @@ class TreeRebuilder:
         newnode = nodes.TypeVar(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         # Add AssignName node for 'node.name'
@@ -1738,8 +1738,8 @@ class TreeRebuilder:
         newnode = nodes.TypeVarTuple(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         # Add AssignName node for 'node.name'
@@ -1770,8 +1770,8 @@ class TreeRebuilder:
         newnode = nodes.While(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(
@@ -1800,8 +1800,8 @@ class TreeRebuilder:
         newnode = cls(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
 
@@ -1828,8 +1828,8 @@ class TreeRebuilder:
         newnode = nodes.Yield(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(self.visit(node.value, newnode))
@@ -1841,8 +1841,8 @@ class TreeRebuilder:
         newnode = nodes.YieldFrom(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(self.visit(node.value, newnode))
@@ -1852,8 +1852,8 @@ class TreeRebuilder:
         newnode = nodes.Match(
             lineno=node.lineno,
             col_offset=node.col_offset,
-            end_lineno=node.end_lineno,
-            end_col_offset=node.end_col_offset,
+            end_lineno=cast("int", node.end_lineno),
+            end_col_offset=cast("int", node.end_col_offset),
             parent=parent,
         )
         newnode.postinit(
@@ -2004,8 +2004,8 @@ class TreeRebuilder:
             newnode = nodes.TemplateStr(
                 lineno=node.lineno,
                 col_offset=node.col_offset,
-                end_lineno=node.end_lineno,
-                end_col_offset=node.end_col_offset,
+                end_lineno=cast("int", node.end_lineno),
+                end_col_offset=cast("int", node.end_col_offset),
                 parent=parent,
             )
             newnode.postinit(
@@ -2019,8 +2019,8 @@ class TreeRebuilder:
             newnode = nodes.Interpolation(
                 lineno=node.lineno,
                 col_offset=node.col_offset,
-                end_lineno=node.end_lineno,
-                end_col_offset=node.end_col_offset,
+                end_lineno=cast("int", node.end_lineno),
+                end_col_offset=cast("int", node.end_col_offset),
                 parent=parent,
             )
             newnode.postinit(
