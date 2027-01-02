@@ -1,0 +1,5 @@
+Keep the instance attributes of a class whose ``__slots__`` includes ``__dict__``.
+astroid dropped every attribute that was not a slot name, so pylint reported
+``no-member`` for attributes set in ``__init__``, for example on pytest's ``Node``.
+
+Refs #3511
