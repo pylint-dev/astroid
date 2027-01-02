@@ -24,7 +24,12 @@ from typing import TYPE_CHECKING, cast
 
 from astroid import bases, modutils, nodes, raw_building, rebuilder, util
 from astroid.const import PY312_PLUS, PY314_PLUS
-from astroid.exceptions import AstroidBuildingError, AstroidSyntaxError, InferenceError
+from astroid.exceptions import (
+    AstroidBuildingError,
+    AstroidSyntaxError,
+    AttributeInferenceError,
+    InferenceError,
+)
 
 if TYPE_CHECKING:
     from astroid.manager import AstroidManager
@@ -59,7 +64,50 @@ def open_source_file(filename: str) -> tuple[TextIOWrapper, str, str]:
     return stream, encoding, data
 
 
-def _can_assign_attr(node: nodes.ClassDef, attrname: str | None) -> bool:
+_DATA_DESCRIPTOR_PROPERTIES = ("builtins.property", "enum.property")
+
+
+def _is_property_attr(node: nodes.ClassDef, attrname: str) -> bool:
+    """Return True if *attrname* resolves to a property data descriptor on *node*."""
+    from astroid import objects  # pylint: disable=import-outside-toplevel
+
+    try:
+        attrs = node.local_attr(attrname)
+    except AttributeInferenceError:
+        return False
+
+    for attr in attrs:
+        if isinstance(attr, nodes.FunctionDef):
+            if not attr.decorators:
+                continue
+            for decorator in attr.decorators.nodes:
+                inferred_dec = util.safe_infer(decorator)
+                if isinstance(inferred_dec, nodes.ClassDef) and any(
+                    inferred_dec.is_subtype_of(prop)
+                    for prop in _DATA_DESCRIPTOR_PROPERTIES
+                ):
+                    return True
+                if isinstance(inferred_dec, nodes.FunctionDef) and isinstance(
+                    inferred_dec.parent, objects.Property
+                ):
+                    return True
+        elif isinstance(attr, nodes.AssignName):
+            if isinstance(attr.parent, nodes.AnnAssign) and attr.parent.value is None:
+                continue
+            inferred_attr = util.safe_infer(attr)
+            if isinstance(inferred_attr, objects.Property):
+                return True
+            if isinstance(inferred_attr, bases.Instance) and any(
+                inferred_attr.is_subtype_of(prop)
+                for prop in _DATA_DESCRIPTOR_PROPERTIES
+            ):
+                return True
+    return False
+
+
+def _can_assign_attr(node: nodes.ClassDef, attrname: str) -> bool:
+    if node.qname() == "builtins.object":
+        return False
     try:
         slots = node.slots()
     except NotImplementedError:
@@ -67,7 +115,7 @@ def _can_assign_attr(node: nodes.ClassDef, attrname: str | None) -> bool:
     else:
         if slots and attrname not in {slot.value for slot in slots}:
             return False
-    return node.qname() != "builtins.object"
+    return not _is_property_attr(node, attrname)
 
 
 class AstroidBuilder(raw_building.InspectBuilder):
