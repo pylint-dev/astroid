@@ -3,5 +3,5 @@ have, and its default as every value of the default. Only the first value was
 kept, so pylint could report a false ``not-an-iterable`` for an attribute set
 to ``None`` and given its real value later.
 
-Refs #XXXX
+Refs #3650
 Closes pylint-dev/pylint#4968
