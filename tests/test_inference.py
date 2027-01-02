@@ -4905,6 +4905,7 @@ class GetattrTest(unittest.TestCase):
         getattr(int, 'ala') #@
         getattr(float, 'bala') #@
         getattr({}, 'portocala') #@
+        getattr(1, 'ala', undefined) #@
         """)
         for node in ast_nodes:
             self.assertRaises(InferenceError, next, node.infer())
@@ -4978,6 +4979,97 @@ class GetattrTest(unittest.TestCase):
         """)
         inferred = next(node.infer())
         self.assertEqual(inferred, util.Uninferable)
+
+    def test_all_values(self) -> None:
+        """``getattr(obj, "name")`` infers the same values as ``obj.name``.
+
+        Regression test for https://github.com/pylint-dev/pylint/issues/4968
+        """
+        getattr_call, attribute = extract_node("""
+        class A:
+            def __init__(self):
+                self.names = None
+
+            def load(self):
+                self.names = ["a"]
+
+        getattr(A(), "names") #@
+        A().names #@
+        """)
+        inferred = getattr_call.inferred()
+        assert [type(value) for value in inferred] == [nodes.Const, nodes.List]
+        assert inferred == attribute.inferred()
+
+    def test_all_default_values(self) -> None:
+        node = extract_node("""
+        def test(flag):
+            default = None
+            if flag:
+                default = ["a"]
+            getattr(1, "missing", default) #@
+        """)
+        assert [type(value) for value in node.inferred()] == [nodes.Const, nodes.List]
+
+    def test_default_for_module_and_function(self) -> None:
+        ast_nodes = extract_node("""
+        import os
+        def func(): pass
+
+        getattr(os, "missing", 3) #@
+        getattr(func, "missing", 3) #@
+        """)
+        for node in ast_nodes:
+            (inferred,) = node.inferred()
+            assert isinstance(inferred, nodes.Const)
+            assert inferred.value == 3
+
+    def test_same_value_twice(self) -> None:
+        """Equal values are merged, as they are for ``obj.name``."""
+        node = extract_node("""
+        class Foo: pass
+
+        class A:
+            def __init__(self):
+                self.foo = Foo()
+
+            def reset(self):
+                self.foo = Foo()
+
+        getattr(A(), "foo") #@
+        """)
+        (inferred,) = node.inferred()
+        assert isinstance(inferred, Instance)
+        assert inferred.name == "Foo"
+
+    def test_values_before_an_error(self) -> None:
+        """An error does not discard the values that were already found."""
+        ast_nodes = extract_node("""
+        class A:
+            foo = 1
+            foo = property(len)
+
+        getattr(A(), "foo") #@
+        getattr(A(), "foo", "default") #@
+        """)
+        for node in ast_nodes:
+            (inferred,) = node.inferred()
+            assert isinstance(inferred, nodes.Const)
+            assert inferred.value == 1
+
+    def test_max_inferable_values(self) -> None:
+        node = extract_node("""
+        class A:
+            def test(self):
+                self.foo = 1
+                self.foo = 2
+                self.foo = 3
+
+        getattr(A(), "foo") #@
+        """)
+        with patch.dict(AstroidManager.brain, {"max_inferable_values": 2}):
+            inferred = node.inferred()
+        assert [value.value for value in inferred[:2]] == [1, 2]
+        assert inferred[2:] == [util.Uninferable]
 
 
 class HasattrTest(unittest.TestCase):
