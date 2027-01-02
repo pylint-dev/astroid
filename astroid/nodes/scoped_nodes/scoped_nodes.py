@@ -884,6 +884,33 @@ def _infer_decorator_callchain(node: InferenceResult) -> str | None:
     return None
 
 
+def _delegates_to_unrelated_dunder_new(node: FunctionDef, mro: list[ClassDef]) -> bool:
+    """Check if a function calls ``Other.__new__`` with ``Other`` not in the mro.
+
+    ``Other.__new__(cls)`` creates an instance of ``cls``, but is inferred as an
+    instance of ``Other``.
+    """
+    for call in node.nodes_of_class(node_classes.Call):
+        if (
+            isinstance(call.func, node_classes.Attribute)
+            and call.func.attrname == "__new__"
+        ):
+            owner = util.safe_infer(call.func.expr)
+            if isinstance(owner, ClassDef) and owner not in mro:
+                return True
+    return False
+
+
+def _rebinds_first_argument(node: FunctionDef) -> bool:
+    """Check if a function assigns something else to its first argument.
+
+    ``if cls is Base: cls = Child`` is inferred as both classes, because the
+    condition is not evaluated.
+    """
+    arguments = node.args.arguments
+    return bool(arguments) and len(node.locals[arguments[0].name]) > 1
+
+
 class Lambda(_base_nodes.FilterStmtsBaseNode, LocalsDictNodeNG):
     """Class representing an :class:`ast.Lambda` node.
 
@@ -1947,6 +1974,8 @@ class ClassDef(
         self.doc_node: Const | None = None
         """The doc node associated with this node."""
 
+        self._is_inferring_dunder_new: bool = False
+
         self.is_dataclass: bool = False
         """Whether this class is a dataclass."""
 
@@ -2163,7 +2192,62 @@ class ClassDef(
                 context.callcontext.callee = dunder_call
             yield from dunder_call.infer_call_result(caller, context)
         else:
-            yield self.instantiate_class()
+            yield from self._infer_dunder_new_results(caller, context)
+
+    def _infer_dunder_new_results(
+        self,
+        caller: SuccessfulInferenceResult | None,
+        context: InferenceContext | None,
+    ) -> list[InferenceResult]:
+        """Infer what instantiating this class gives, according to ``__new__``.
+
+        ``__new__`` can return something else than an instance of the class. This is
+        only trusted if everything it returns can be inferred, otherwise the result
+        is an instance of the class.
+        """
+        default: list[InferenceResult] = [self.instantiate_class()]
+        mro = [self, *self.ancestors()]
+        dunder_new = next(
+            (klass.locals["__new__"][-1] for klass in mro if "__new__" in klass.locals),
+            None,
+        )
+        if (
+            not isinstance(dunder_new, FunctionDef)
+            or dunder_new.root().name == "builtins"
+            # ``__new__`` can call the class again
+            or self._is_inferring_dunder_new
+            or _rebinds_first_argument(dunder_new)
+            or _delegates_to_unrelated_dunder_new(dunder_new, mro)
+        ):
+            return default
+
+        context = context or InferenceContext()
+        nodes_inferred = context.nodes_inferred
+        self._is_inferring_dunder_new = True
+        try:
+            results = list(
+                bases.BoundMethod(dunder_new, self).infer_call_result(caller, context)
+            )
+        except InferenceError:
+            return default
+        finally:
+            self._is_inferring_dunder_new = False
+            # Do not let ``__new__`` use up the inference budget of the caller,
+            # which would then be uninferable instead of an instance of the class
+            context.nodes_inferred = nodes_inferred
+
+        inferred: list[InferenceResult] = []
+        for result in results:
+            if isinstance(result, util.UninferableBase) or (
+                isinstance(result, node_classes.Const) and result.value is None
+            ):
+                return default
+            if type(result) is bases.Instance and result._proxied in mro:
+                # ``super().__new__(cls)`` can be inferred as an instance of a base
+                result = default[0]
+            if result not in inferred:
+                inferred.append(result)
+        return inferred or default
 
     def scope_lookup(
         self, node: LookupMixIn, name: str, offset: int = 0

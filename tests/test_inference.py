@@ -1906,6 +1906,101 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         inferred = list(n.igetattr("arg"))
         self.assertEqual(len(inferred), 1, inferred)
 
+    def test__new__returning_other_class(self) -> None:
+        """The result of a call to a class is what its ``__new__`` returns."""
+        node = extract_node("""
+            class Chameleon:
+                class Response:
+                    universe = 42
+                def __new__(cls, ultimate):
+                    return cls.Response()
+            class Child(Chameleon):
+                pass
+            Child(12) #@
+        """)
+        inferred = node.inferred()
+        self.assertEqual([i.name for i in inferred], ["Response"])
+        self.assertIsInstance(inferred[0], Instance)
+
+    def test__new__returning_several_classes(self) -> None:
+        node = extract_node("""
+            class Base:
+                def __new__(cls, kind):
+                    if kind == 1:
+                        return super().__new__(Child)
+                    if kind == 2:
+                        return object.__new__(Child)
+                    return super().__new__(cls)
+            class Child(Base):
+                pass
+            Base(1) #@
+        """)
+        self.assertEqual([i.name for i in node.inferred()], ["Child", "Base"])
+
+    def test__new__falls_back_to_instance_of_class(self) -> None:
+        """Keep an instance of the class if ``__new__`` is not fully understood."""
+        bodies = {
+            "uninferable": "return unknown() if arg else int()",
+            "singleton": "return cls.instance",
+            "no return": "pass",
+            "docstring only": "'''Docstring.'''",
+            "always raises": "raise TypeError",
+            "recursive": "return cls(arg)",
+            "base instance": "return super().__new__(cls)",
+            "unrelated __new__": "return Other.__new__(cls)",
+            "rebound cls": "cls = Other; return object.__new__(cls)",
+        }
+        for name, body in bodies.items():
+            with self.subTest(name):
+                node = extract_node(f"""
+                    class Other:
+                        def __new__(cls):
+                            return object.__new__(cls)
+                    class A:
+                        instance = None
+                        def __new__(cls, arg):
+                            {body}
+                    A(1) #@
+                """)
+                inferred = node.inferred()
+                self.assertEqual([i.pytype() for i in inferred], [".A"])
+
+    def test__new__without_named_first_argument(self) -> None:
+        node = extract_node("""
+            class Other:
+                pass
+            class A:
+                def __new__(*args):
+                    return Other()
+            A() #@
+        """)
+        self.assertEqual([i.pytype() for i in node.inferred()], [".Other"])
+
+    def test__new__does_not_use_inference_budget_of_caller(self) -> None:
+        """A ``__new__`` that is too long to infer gives an instance of the class."""
+        zero = " + ".join(["0"] * InferenceContext.max_inferred)
+        node = extract_node(f"""
+            class Other:
+                pass
+            class A:
+                def __new__(cls):
+                    return [Other()][{zero}]
+            A() #@
+        """)
+        self.assertEqual([i.pytype() for i in node.inferred()], [".A"])
+
+    def test__new__mutual_recursion(self) -> None:
+        node = extract_node("""
+            class A:
+                def __new__(cls):
+                    return B()
+            class B:
+                def __new__(cls):
+                    return A()
+            A() #@
+        """)
+        self.assertEqual([i.pytype() for i in node.inferred()], [".A"])
+
     def test__new__bound_methods(self) -> None:
         node = extract_node("""
         class cls(object): pass
