@@ -203,6 +203,39 @@ class ModuleNodeTest(ModuleLoader, unittest.TestCase):
         modname = mod.relative_to_absolute_name("", 1)
         self.assertEqual(modname, "very.multi")
 
+    def test_relative_to_absolute_name_namespace_package(self) -> None:
+        """Regression test for pylint-dev/pylint#9262: relative imports inside a
+        namespace package (no __init__.py) must preserve the package prefix when
+        the module name is already qualified (e.g. via source-roots)."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_dir = os.path.join(tmpdir, "app")
+            lib_dir = os.path.join(app_dir, "lib")
+            os.makedirs(lib_dir)
+            main_file = os.path.join(app_dir, "main.py")
+            with open(main_file, "w", encoding="utf-8") as fh:
+                fh.write("from .lib.a import hello\n")
+            with open(os.path.join(lib_dir, "a.py"), "w", encoding="utf-8") as fh:
+                fh.write("def hello(): pass\n")
+
+            mod = nodes.Module("app.main", package=False)
+            mod.path = [main_file]
+            self.assertEqual(mod.relative_to_absolute_name("lib.a", 1), "app.lib.a")
+
+            # Multi-level relative import from a nested namespace module.
+            nested = nodes.Module("pkg.app.main", package=False)
+            nested.path = [main_file]
+            self.assertEqual(nested.relative_to_absolute_name("lib.a", 2), "pkg.lib.a")
+
+            # Beyond top-level still raises TooManyLevelsError even if a sibling dir exists.
+            with self.assertRaises(TooManyLevelsError):
+                mod.relative_to_absolute_name("lib.a", 2)
+
+            # Unqualified module name in a directory without __init__.py still
+            # resolves sibling packages without raising TooManyLevelsError.
+            unqualified = nodes.Module("main", package=False)
+            unqualified.path = [main_file]
+            self.assertEqual(unqualified.relative_to_absolute_name("lib.a", 1), "lib.a")
+
     def test_relative_to_absolute_name_beyond_top_level(self) -> None:
         mod = nodes.Module("a.b.c", package=True)
         for level in (5, 4):

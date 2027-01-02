@@ -1,0 +1,6 @@
+``Module.relative_to_absolute_name()`` now preserves the package prefix when resolving
+relative imports from qualified modules inside PEP 420 namespace packages (directories
+without ``__init__.py``), fixing false-positive ``import-error`` reports in pylint when
+``source-roots`` is configured.
+
+Closes pylint-dev/pylint#9262
