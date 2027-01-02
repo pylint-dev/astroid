@@ -72,6 +72,7 @@ def register_all_brains(manager: AstroidManager) -> None:
         brain_random,
         brain_re,
         brain_regex,
+        brain_requests,
         brain_responses,
         brain_scipy_signal,
         brain_signal,
@@ -128,6 +129,7 @@ def register_all_brains(manager: AstroidManager) -> None:
     brain_random.register(manager)
     brain_re.register(manager)
     brain_regex.register(manager)
+    brain_requests.register(manager)
     brain_responses.register(manager)
     brain_scipy_signal.register(manager)
     brain_signal.register(manager)
