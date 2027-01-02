@@ -1,0 +1,6 @@
+A call through an overridable factory class attribute, like ``self.data_class()``
+in a method, is no longer inferred only to the class of the base class. A subclass
+can override the attribute, so the call also infers to ``Uninferable``. This avoids
+false ``no-member`` errors when an attribute is assigned from such a call.
+
+Refs #3210
