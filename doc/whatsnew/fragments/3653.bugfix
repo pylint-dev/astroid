@@ -1,0 +1,7 @@
+The ``multiprocessing`` brain no longer puts nodes of ``multiprocessing.context``
+in the locals of ``multiprocessing``, which made ``pyreverse multiprocessing`` crash
+with ``KeyError: 'multiprocessing.context'``. ``get_context``, ``get_start_method``
+and ``set_start_method`` now infer only to the ``DefaultContext`` methods.
+
+Refs #3653
+Refs pylint-dev/pylint#12386
