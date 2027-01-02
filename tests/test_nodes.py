@@ -1304,16 +1304,18 @@ class BoundMethodNodeTest(unittest.TestCase):
         bad_superclass3 = cls.wrong_superclass_type3
         bad_superclass4 = cls.wrong_superclass_type4
         """)
-        for prop in (
-            "no_decorator",
-            "not_prop",
-            "bad_superclass1",
-            "bad_superclass2",
-            "bad_superclass3",
-            "bad_superclass4",
-        ):
+        for prop in ("no_decorator", "not_prop"):
             inferred = next(ast[prop].infer())
             self.assertIsInstance(inferred, bases.BoundMethod)
+        for prop, decorator in (
+            ("bad_superclass1", "wrong_superclass_type1"),
+            ("bad_superclass2", "wrong_superclass_type2"),
+            ("bad_superclass3", "wrong_superclass_type3"),
+            ("bad_superclass4", "wrong_superclass_type4"),
+        ):
+            inferred = next(ast[prop].infer())
+            self.assertIsInstance(inferred, bases.Instance)
+            self.assertEqual(inferred.name, decorator)
 
 
 class AliasesTest(unittest.TestCase):

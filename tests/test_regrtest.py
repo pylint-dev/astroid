@@ -327,7 +327,7 @@ def test(val):
         """)
 
         self.assertEqual(node.decoratornames(), {"typing.TypeVar"})
-        self.assertIs(next(node.infer()), node)
+        self.assertIs(next(node.infer()), Uninferable)
 
     def test_decorator_names_slice(self) -> None:
         node = extract_node("""
@@ -337,7 +337,7 @@ def test(val):
         """)
 
         self.assertEqual(node.decoratornames(), {"builtins.slice"})
-        self.assertIs(next(node.infer()), node)
+        self.assertIs(next(node.infer()), Uninferable)
 
     def test_recursive_property_method(self) -> None:
         node = extract_node("""
