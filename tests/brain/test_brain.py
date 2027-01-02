@@ -2120,6 +2120,48 @@ def test_http_status_brain_iterable() -> None:
     assert inferred.getattr("__iter__")
 
 
+@pytest.mark.skipif(not PY312_PLUS, reason="The properties were added in Python 3.12")
+@pytest.mark.parametrize(
+    "name",
+    [
+        "is_informational",
+        "is_success",
+        "is_redirection",
+        "is_client_error",
+        "is_server_error",
+    ],
+)
+def test_http_status_brain_category_properties(name: str) -> None:
+    node = astroid.extract_node(f"""
+    import http
+    http.HTTPStatus.OK.{name}
+    """)
+    assert node.inferred() == [util.Uninferable]
+
+
+def test_http_method_brain_description() -> None:
+    node = astroid.extract_node("""
+    import http
+    http.HTTPMethod.GET.description
+    """)
+    inferred = next(node.infer())
+    # Cannot infer the exact value but the field is there.
+    assert inferred.value == ""
+
+
+@pytest.mark.parametrize(
+    "name", ["MISDIRECTED_REQUEST", "UNAVAILABLE_FOR_LEGAL_REASONS"]
+)
+def test_http_client_brain_status_constants(name: str) -> None:
+    node = astroid.extract_node(f"""
+    import http.client
+    http.client.{name}
+    """)
+    inferred = next(node.infer())
+    assert isinstance(inferred, Instance)
+    assert inferred.name == name
+
+
 def test_oserror_model() -> None:
     node = astroid.extract_node("""
     try:

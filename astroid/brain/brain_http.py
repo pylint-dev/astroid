@@ -9,6 +9,7 @@ import textwrap
 from astroid import nodes
 from astroid.brain.helpers import register_module_extender
 from astroid.builder import AstroidBuilder
+from astroid.const import PY312_PLUS
 from astroid.manager import AstroidManager
 
 
@@ -19,6 +20,11 @@ def _http_transform() -> nodes.Module:
     _HTTPStatus = namedtuple('_HTTPStatus', 'value phrase description')
 
     class HTTPMethod(StrEnum):
+
+        @property
+        def description(self):
+            return ""
+
         GET = "GET"
         POST = "POST"
         PUT = "PUT"
@@ -154,6 +160,24 @@ def _http_transform() -> nodes.Module:
             'Network Authentication Required',
             'The client needs to authenticate to gain network access')
     """)
+    if PY312_PLUS:
+        code += """
+    @property
+    def is_informational(self):
+        return 100 <= self <= 199
+    @property
+    def is_success(self):
+        return 200 <= self <= 299
+    @property
+    def is_redirection(self):
+        return 300 <= self <= 399
+    @property
+    def is_client_error(self):
+        return 400 <= self <= 499
+    @property
+    def is_server_error(self):
+        return 500 <= self <= 599
+"""
     return AstroidBuilder(AstroidManager()).string_build(code)
 
 
@@ -205,6 +229,7 @@ def _http_client_transform() -> nodes.Module:
     REQUESTED_RANGE_NOT_SATISFIABLE = HTTPStatus.RANGE_NOT_SATISFIABLE
     EXPECTATION_FAILED = HTTPStatus.EXPECTATION_FAILED
     IM_A_TEAPOT = HTTPStatus.IM_A_TEAPOT
+    MISDIRECTED_REQUEST = HTTPStatus.MISDIRECTED_REQUEST
     UNPROCESSABLE_CONTENT = HTTPStatus.UNPROCESSABLE_CONTENT
     UNPROCESSABLE_ENTITY = HTTPStatus.UNPROCESSABLE_CONTENT
     LOCKED = HTTPStatus.LOCKED
@@ -214,6 +239,7 @@ def _http_client_transform() -> nodes.Module:
     PRECONDITION_REQUIRED = HTTPStatus.PRECONDITION_REQUIRED
     TOO_MANY_REQUESTS = HTTPStatus.TOO_MANY_REQUESTS
     REQUEST_HEADER_FIELDS_TOO_LARGE = HTTPStatus.REQUEST_HEADER_FIELDS_TOO_LARGE
+    UNAVAILABLE_FOR_LEGAL_REASONS = HTTPStatus.UNAVAILABLE_FOR_LEGAL_REASONS
     INTERNAL_SERVER_ERROR = HTTPStatus.INTERNAL_SERVER_ERROR
     NOT_IMPLEMENTED = HTTPStatus.NOT_IMPLEMENTED
     BAD_GATEWAY = HTTPStatus.BAD_GATEWAY

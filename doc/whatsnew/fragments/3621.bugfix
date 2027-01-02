@@ -1,0 +1,5 @@
+Add the ``is_*`` properties of ``http.HTTPStatus``, ``http.HTTPMethod.description``
+and two missing ``http.client`` constants to the ``http`` brain.
+This fixes ``no-member`` false positives in pylint.
+
+Refs #3621
