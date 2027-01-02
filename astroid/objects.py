@@ -247,6 +247,32 @@ class ExceptionInstance(bases.Instance):
         return instance()(self)
 
 
+class NamespacePath(bases.Instance):
+    """A namespace package's search path with its known locations."""
+
+    def __init__(self, proxied: scoped_nodes.ClassDef, path: node_classes.List) -> None:
+        super().__init__(proxied)
+        self._path = path
+
+    def getattr(
+        self,
+        name: str,
+        context: InferenceContext | None = None,
+        lookupclass: bool = True,
+    ) -> list[InferenceResult]:
+        if name == "_path":
+            return [self._path]
+        return super().getattr(name, context, lookupclass)
+
+    def getitem(
+        self, index: SuccessfulInferenceResult, context: InferenceContext | None = None
+    ) -> InferenceResult:
+        return self._path.getitem(index, context)
+
+    def itered(self) -> list[SuccessfulInferenceResult]:
+        return self._path.itered()
+
+
 class DictInstance(bases.Instance):
     """Special kind of instances for dictionaries.
 

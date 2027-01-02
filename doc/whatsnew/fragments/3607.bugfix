@@ -1,0 +1,5 @@
+Infer a namespace package's ``__path__`` as an ``_NamespacePath`` instance.
+This avoids a false ``no-member`` warning for ``package.__path__._path``.
+
+Refs #3607
+Closes pylint-dev/pylint#3663
