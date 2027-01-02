@@ -1,0 +1,3 @@
+Assignments to property attributes (including inherited properties) no longer add those attributes to ``ClassDef.instance_attrs``.
+
+Closes #2273

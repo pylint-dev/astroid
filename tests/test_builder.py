@@ -630,6 +630,165 @@ class BuilderTest(unittest.TestCase):
         self.assertIsInstance(obj, Instance)
         self.assertNotIn("value", obj.instance_attrs)
 
+    def test_infer_cannot_assign_property_attr(self) -> None:
+        """Assigning to a property must not add it to ClassDef.instance_attrs."""
+        mod = builder.parse("""
+            import abc
+            import enum
+            import functools
+
+            class CustomProp(property):
+                pass
+
+            def plain_dec(func):
+                return func
+
+            class Parent:
+                @property
+                def own_prop(self):
+                    return "parent"
+
+                @own_prop.setter
+                def own_prop(self, value):
+                    pass
+
+                @property
+                def ro_prop(self):
+                    return "ro"
+
+                alias_prop = ro_prop
+                call_prop = property(lambda self: "call")
+
+                @abc.abstractproperty
+                def abs_prop(self):
+                    return "abs"
+
+                @enum.property
+                def enum_prop(self):
+                    return "enum"
+
+                @CustomProp
+                def custom_prop(self):
+                    return "custom"
+
+                @functools.cached_property
+                def cached_prop(self):
+                    return "cached"
+
+                @plain_dec
+                def dec_method(self):
+                    return "dec"
+
+                def method(self):
+                    return "method"
+
+                plain_attr = 1
+                ann_attr: int
+
+                class Inner:
+                    pass
+
+            class Child(Parent):
+                @Parent.own_prop.setter
+                def own_prop(self, value):
+                    pass
+
+                def assign_all(self, value):
+                    self.real_attr = value
+                    self.own_prop = value
+                    self.alias_prop = value
+                    self.call_prop = value
+                    self.abs_prop = value
+                    self.enum_prop = value
+                    self.custom_prop = value
+                    self.cached_prop = value
+                    self.dec_method = value
+                    self.method = value
+                    self.plain_attr = value
+                    self.ann_attr = value
+                    self.Inner = value
+
+            class PlainChild(Parent):
+                def update(self, value):
+                    self.own_prop = value
+                    self.call_prop = value
+
+            res_own = PlainChild().own_prop
+            res_call = PlainChild().call_prop
+        """)
+        child = mod["Child"]
+        for prop_name in (
+            "own_prop",
+            "alias_prop",
+            "call_prop",
+            "abs_prop",
+            "enum_prop",
+            "custom_prop",
+        ):
+            self.assertNotIn(prop_name, child.instance_attrs)
+
+        for attr_name in (
+            "real_attr",
+            "cached_prop",
+            "dec_method",
+            "method",
+            "plain_attr",
+            "ann_attr",
+            "Inner",
+        ):
+            self.assertIn(attr_name, child.instance_attrs)
+
+        plain_child = mod["PlainChild"]
+        self.assertNotIn("own_prop", plain_child.instance_attrs)
+        self.assertNotIn("call_prop", plain_child.instance_attrs)
+        own_inferred = mod["res_own"].inferred()
+        assert util.Uninferable not in own_inferred
+        assert any(
+            isinstance(n, nodes.Const) and n.value == "parent" for n in own_inferred
+        )
+        assert [n.value for n in mod["res_call"].inferred()] == ["call"]
+
+    def test_cross_module_property_assign_does_not_mutate_instance_attrs(
+        self,
+    ) -> None:
+        """Assigning an inherited property from another module must not mutate instance_attrs."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base_path = pathlib.Path(tmpdir) / "parent_mod.py"
+            other_path = pathlib.Path(tmpdir) / "other_mod.py"
+            base_path.write_text(
+                """
+class Base:
+    @property
+    def prop(self):
+        return "value"
+
+    @prop.setter
+    def prop(self, val):
+        pass
+
+
+class Child(Base):
+    def __init__(self):
+        self.own = 1
+""",
+                encoding="utf-8",
+            )
+            other_path.write_text(
+                """
+import parent_mod
+
+c = parent_mod.Child()
+c.prop = "other"
+""",
+                encoding="utf-8",
+            )
+            manager = AstroidManager()
+            with unittest.mock.patch("sys.path", [tmpdir, *sys.path]):
+                base_mod = manager.ast_from_file(str(base_path), "parent_mod")
+                self.assertEqual(list(base_mod["Child"].instance_attrs), ["own"])
+                manager.ast_from_file(str(other_path), "other_mod")
+                self.assertEqual(list(base_mod["Child"].instance_attrs), ["own"])
+
     def test_augassign_attr(self) -> None:
         builder.parse(
             """
