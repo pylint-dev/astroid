@@ -502,8 +502,8 @@ class DelName(
         col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ) -> None:
         self.name = name
         """The name that is being deleted."""
@@ -1138,8 +1138,8 @@ class AssignAttr(_base_nodes.LookupMixIn, _base_nodes.ParentAssignNode):
         col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ) -> None:
         self.attrname = attrname
         """The name of the attribute being assigned to."""
@@ -1350,8 +1350,8 @@ class AugAssign(
         col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ) -> None:
         self.op = op
         """The operator that is being combined with the assignment.
@@ -1476,8 +1476,8 @@ class BinOp(_base_nodes.OperatorNode):
         col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ) -> None:
         self.op = op
         """The operator."""
@@ -2269,8 +2269,8 @@ class DelAttr(_base_nodes.ParentAssignNode):
         col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ) -> None:
         self.attrname = attrname
         """The name of the attribute that is being deleted."""
@@ -2309,8 +2309,8 @@ class Delete(_base_nodes.AssignTypeNode, _base_nodes.Statement):
         col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ) -> None:
         self.targets: list[NodeNG] = []
         """What is being deleted."""
@@ -2914,8 +2914,8 @@ class Attribute(NodeNG):
         col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ) -> None:
         self.attrname = attrname
         """The name of the attribute."""
@@ -3235,12 +3235,12 @@ class Keyword(NodeNG):
     def __init__(
         self,
         arg: str | None,
-        lineno: int | None,
-        col_offset: int | None,
+        lineno: int,
+        col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ) -> None:
         self.arg = arg
         """The argument being assigned to."""
@@ -3681,8 +3681,8 @@ class Starred(_base_nodes.ParentAssignNode):
         col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ) -> None:
         self.ctx = ctx
         """Whether the starred item is assigned to or loaded from."""
@@ -3733,8 +3733,8 @@ class Subscript(NodeNG):
         col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ) -> None:
         self.ctx = ctx
         """Whether the subscripted item is assigned to or loaded from."""
@@ -4343,8 +4343,8 @@ class UnaryOp(_base_nodes.OperatorNode):
         col_offset: int,
         parent: NodeNG,
         *,
-        end_lineno: int | None,
-        end_col_offset: int | None,
+        end_lineno: int,
+        end_col_offset: int,
     ) -> None:
         self.op = op
         """The operator."""
