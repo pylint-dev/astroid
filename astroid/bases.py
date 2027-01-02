@@ -251,6 +251,58 @@ def _infer_method_result_truth(
     return Uninferable
 
 
+def _pending_assignment(
+    node: nodes.Attribute | nodes.AssignAttr,
+) -> nodes.Assign | nodes.AnnAssign | nodes.AugAssign | None:
+    """Return the assignment whose value is being evaluated at this read."""
+    child: nodes.NodeNG = node
+    while (parent := child.parent) is not None and not parent.is_statement:
+        # Lambda defaults and a generator's outermost iterable are evaluated
+        # immediately, unlike their bodies.
+        if isinstance(parent, nodes.Lambda) and child is parent.body:
+            return None
+        if isinstance(parent, nodes.GeneratorExp):
+            iterable = parent.generators[0].iter
+            if node is not iterable and not iterable.parent_of(node):
+                return None
+        child = parent
+    if isinstance(parent, nodes.AugAssign):
+        return parent
+    if isinstance(parent, (nodes.Assign, nodes.AnnAssign)) and child is parent.value:
+        return parent
+    return None
+
+
+def _prior_instance_attrs(
+    attrs: list[InferenceResult], node: nodes.Attribute | nodes.AssignAttr
+) -> list[InferenceResult]:
+    """Exclude the write being evaluated and later writes in the same scope."""
+    stmt = _pending_assignment(node)
+    if stmt is None:
+        return attrs
+
+    # The builder records writes in source order. Other methods and base
+    # classes may have initialized the attribute, regardless of their order.
+    prior = []
+    seen_target = False
+    for attr in attrs:
+        if isinstance(attr, nodes.AssignAttr):
+            if attr.assign_type() is stmt:
+                # Even this write may have run on a previous iteration.
+                if any(
+                    isinstance(ancestor, (nodes.For, nodes.While))
+                    and ancestor.scope() is stmt.scope()
+                    for ancestor in stmt.node_ancestors()
+                ):
+                    return attrs
+                seen_target = True
+                continue
+            if seen_target and attr.scope() is stmt.scope():
+                continue
+        prior.append(attr)
+    return prior
+
+
 class BaseInstance(Proxy):
     """An instance base class, which provides lookup methods for potential
     instances.
@@ -263,6 +315,13 @@ class BaseInstance(Proxy):
     def display_type(self) -> str:
         return "Instance of"
 
+    def _special_attr(self, name: str) -> list[InferenceResult]:
+        if self.special_attributes and name in self.special_attributes:
+            special_attr = self.special_attributes.lookup(name)
+            if not isinstance(special_attr, nodes.Unknown):
+                return [special_attr]
+        return []
+
     def getattr(
         self,
         name: str,
@@ -272,10 +331,8 @@ class BaseInstance(Proxy):
         try:
             values = self._proxied.instance_attr(name, context)
         except AttributeInferenceError as exc:
-            if self.special_attributes and name in self.special_attributes:
-                special_attr = self.special_attributes.lookup(name)
-                if not isinstance(special_attr, nodes.Unknown):
-                    return [special_attr]
+            if special := self._special_attr(name):
+                return special
 
             if lookupclass:
                 # Class attributes not available through the instance
@@ -297,15 +354,31 @@ class BaseInstance(Proxy):
         return values
 
     def igetattr(
-        self, name: str, context: InferenceContext | None = None
+        self,
+        name: str,
+        context: InferenceContext | None = None,
+        *,
+        lookup_node: nodes.Attribute | nodes.AssignAttr | None = None,
     ) -> Iterator[InferenceResult]:
-        """Inferred getattr."""
+        """Infer an attribute, optionally at the point where it is read."""
         if not context:
             context = InferenceContext()
         try:
             context.lookupname = name
             # XXX frame should be self._proxied, or not ?
             get_attr = self.getattr(name, context, lookupclass=False)
+            if lookup_node is not None:
+                get_attr = _prior_instance_attrs(
+                    get_attr, lookup_node
+                ) or self._special_attr(name)
+            if not get_attr:
+                try:
+                    yield from self._class_igetattr(name, context)
+                except InferenceError:
+                    # A self-reference without any prior value is still
+                    # unknown, not a missing attribute.
+                    yield Uninferable
+                return
             yield from _infer_stmts(
                 self._wrap_attr(get_attr, context), context, frame=self
             )
@@ -316,10 +389,15 @@ class BaseInstance(Proxy):
                 # But only if the _proxied is the Class.
                 if self._proxied.__class__.__name__ != "ClassDef":
                     raise
-                attrs = self._proxied.igetattr(name, context, class_context=False)
-                yield from self._wrap_attr(attrs, context)
+                yield from self._class_igetattr(name, context)
             except AttributeInferenceError as error:
                 raise InferenceError(**vars(error)) from error
+
+    def _class_igetattr(
+        self, name: str, context: InferenceContext
+    ) -> Iterator[InferenceResult]:
+        attrs = self._proxied.igetattr(name, context, class_context=False)
+        yield from self._wrap_attr(attrs, context)
 
     def _wrap_attr(
         self, attrs: Iterable[InferenceResult], context: InferenceContext | None = None

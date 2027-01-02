@@ -1,0 +1,5 @@
+When inferring ``self.x = self.x``, look up the value on the right before
+the assignment takes effect. This lets the instance inherit the value
+from its class when it has no earlier assignment to ``x``.
+
+Refs #198
