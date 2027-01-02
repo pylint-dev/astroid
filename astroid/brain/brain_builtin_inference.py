@@ -595,6 +595,30 @@ def _infer_getattr_args(node, context):
     return obj, attr.value
 
 
+def _collect_inferred(
+    infer: Callable[[], Iterable[InferenceResult]],
+) -> list[InferenceResult]:
+    """Collect the distinct values that are inferred before an error, if any.
+
+    An inference tip replaces ``NodeNG.infer`` and ``path_wrapper``, so the values
+    are limited and deduplicated here in the same way.
+    """
+    limit = AstroidManager().max_inferable_values
+    inferred: dict[InferenceResult, InferenceResult] = {}
+    try:
+        for value in infer():
+            key = value._proxied if value.__class__ is Instance else value
+            if key in inferred:
+                continue
+            if len(inferred) >= limit:
+                inferred[util.Uninferable] = util.Uninferable
+                break
+            inferred[key] = value
+    except (InferenceError, AttributeInferenceError):
+        pass
+    return list(inferred.values())
+
+
 def infer_getattr(
     node, context: InferenceContext | None = None
 ) -> list[InferenceResult]:
@@ -612,16 +636,10 @@ def infer_getattr(
     ):
         return [util.Uninferable]
 
-    try:
-        inferred = list(obj.igetattr(attr, context=context))
-    except (InferenceError, AttributeInferenceError):
-        inferred = []
+    inferred = _collect_inferred(partial(obj.igetattr, attr, context=context))
     if not inferred and len(node.args) == 3:
         # Try to infer the default and return it instead.
-        try:
-            inferred = list(node.args[2].infer(context=context))
-        except InferenceError as exc:
-            raise UseInferenceDefault from exc
+        inferred = _collect_inferred(partial(node.args[2].infer, context=context))
     if not inferred:
         raise UseInferenceDefault
     return inferred
