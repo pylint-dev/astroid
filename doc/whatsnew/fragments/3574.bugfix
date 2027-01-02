@@ -1,0 +1,5 @@
+Calls to ``str`` with a positional encoding now infer a string of unknown value,
+just like calls with a keyword encoding. This avoids inferring
+``bool(str(b'', 'utf-8'))`` as ``True``.
+
+Refs #3574

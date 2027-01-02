@@ -1607,6 +1607,7 @@ def test_infer_str_const() -> None:
     str() #@
     str(int) #@
     str(2 if unknown() else 3) #@
+    str(b"abc") #@
     """)
 
     inferred = list(node.inferred()[0].value for node in ast_nodes)
@@ -1622,6 +1623,22 @@ def test_infer_str_const() -> None:
     assert inferred[9] == ""
     assert inferred[10] == ""
     assert inferred[11] == ""
+    assert inferred[12] == "b'abc'"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "str(b'', 'utf-8')",
+        "str(b'abc', 'ascii', 'ignore')",
+        "str(b'', encoding='utf-8')",
+    ],
+)
+def test_infer_str_with_encoding(source: str) -> None:
+    inferred = astroid.extract_node(source).inferred()[0]
+    assert isinstance(inferred, Instance)
+    assert not isinstance(inferred, nodes.Const)
+    assert inferred.qname() == "builtins.str"
 
 
 def test_infer_str_does_not_run_user_str() -> None:
