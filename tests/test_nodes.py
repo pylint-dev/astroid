@@ -2100,6 +2100,24 @@ class TestPatternMatching:
         assert not list(case3.pattern.get_children())
 
     @staticmethod
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            "[int() as x]",
+            "{'key': 1 as x}",
+            "Point(int() as x, y=0 as y)",
+            "(1 as x) | (2 as x)",
+            "(1 as x) as y",
+            "1 | 2 as x",
+            "x",
+            "_",
+        ],
+    )
+    def test_match_as_string(pattern):
+        code = f"match value:\n    case {pattern}:\n        pass"
+        assert builder.extract_node(code).as_string() == code
+
+    @staticmethod
     def test_match_sequence():
         code = textwrap.dedent("""
         match status:

@@ -708,14 +708,16 @@ class AsStringVisitor:
 
     def visit_matchas(self, node: nodes.MatchAs) -> str:
         """Return an nodes..MatchAs node as string."""
-        if isinstance(
-            node.parent, (nodes.MatchSequence, nodes.MatchMapping, nodes.MatchClass)
-        ):
-            return node.name.accept(self) if node.name else "_"
-        return (
-            f"{node.pattern.accept(self) if node.pattern else '_'}"
-            f"{f' as {node.name.accept(self)}' if node.name else ''}"
-        )
+        if node.name is None:
+            return "_"
+        name = node.name.accept(self)
+        if node.pattern is None:
+            return name
+        pattern = f"{node.pattern.accept(self)} as {name}"
+        # An as-pattern cannot be a bare alternative or the left side of another as.
+        if isinstance(node.parent, (nodes.MatchOr, nodes.MatchAs)):
+            return f"({pattern})"
+        return pattern
 
     def visit_matchor(self, node: nodes.MatchOr) -> str:
         """Return an nodes.MatchOr node as string."""
